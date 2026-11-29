@@ -52,7 +52,7 @@ jobs:
           else
             echo "issue number found: [$issue_number]"
             # output a fixed variable
-            echo "::set-output name=issue_number::${issue_number}"
+            printf 'issue_number=%s\n' "$issue_number" >> "$GITHUB_OUTPUT"
           fi
 
     - uses: actions/github-script@v5
@@ -74,7 +74,7 @@ jobs:
             issue_number = `${{ steps.dispatch_issue_find.outputs.issue_number }}`
           }
 
-          let { result, action } = await script({github, owner, repo, issue_number})
+          let { result, action } = await script({github, owner, repo, issue_number, core})
 
           let commentBody
           if (result === 0) {

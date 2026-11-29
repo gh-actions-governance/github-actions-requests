@@ -42,7 +42,7 @@ jobs:
          else
            echo "issue number found: [$issue_number]"
            # output a fixed variable
-           echo "::set-output name=issue_number::${issue_number}"
+           printf 'issue_number=%s\n' "$issue_number" >> "$GITHUB_OUTPUT"
          fi
 
     - uses: actions/github-script@v5
@@ -64,7 +64,7 @@ jobs:
             issue_number = `${{ steps.dispatch_issue_find.outputs.issue_number }}`
           }
 
-          let { result, action } = await script({github, owner, repo, issue_number})
+          let { result, action } = await script({github, owner, repo, issue_number, core})
 
           let commentBody
           if (result === 0) {
@@ -119,7 +119,8 @@ jobs:
          linguist=$(github-linguist --json)
          echo "Linquist results:"
          echo $linguist
-         echo "::set-output name=languages::$linguist"
+         source src/github-output.sh
+         write_output languages "$linguist"
 
   # fork the repo so we can run dependabot security scan and a CodeQL scan on the fork        
   fork-action-test:    
@@ -294,7 +295,7 @@ jobs:
              console.log(`CodeQL workflow with run_id [${run_id}] failed with exit code ${scanResult}`)
            }           
            
-           console.log(`::set-output name=codeql_run_id::'${run_id}'`)
+           core.setOutput('codeql_run_id', `'${run_id}'`)
 
     - uses: actions/github-script@v5
       name: Get resuls from CodeQL scan
@@ -311,7 +312,7 @@ jobs:
            const result = await script({github, owner, repo})
            console.log(`CodeQL scan completed with result: ${JSON.stringify(result)}`)
            const output = JSON.stringify(result)
-           console.log(`::set-output name=codeql::'${output}'`)
+           core.setOutput('codeql', `'${output}'`)
 
   display-results:
     needs: 

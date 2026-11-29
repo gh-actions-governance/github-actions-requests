@@ -8,7 +8,7 @@ const path = require('node:path');
 const findAction = require('../../../../src/find-action-from-issue.js');
 
 async function checkIssue(body) {
-  const outputs = [];
+  const outputs = {};
   const failures = [];
   const github = {
     rest: {
@@ -20,9 +20,12 @@ async function checkIssue(body) {
       },
     },
   };
-  const core = { setFailed(message) { failures.push(message); } };
+  const core = {
+    setOutput(name, value) { outputs[name] = String(value); },
+    setFailed(message) { failures.push(message); },
+  };
   const originalLog = console.log;
-  console.log = (...args) => outputs.push(args.join(' '));
+  console.log = () => {};
   try {
     const result = await findAction({ github, core, owner: 'request-owner', repo: 'requests', issue_number: 1 });
     return { result, failures, outputs };
@@ -41,13 +44,106 @@ async function main() {
     const valid = await checkIssue('### Action name\n\nuses: fixture-owner/local-action\n\n### Reasons\n\nLocal trial');
     assert.deepEqual(valid.result, { result: 0, action: 'fixture-owner/local-action' });
     assert.deepEqual(valid.failures, []);
-    assert.ok(valid.outputs.includes('::set-output name=owner::fixture-owner'));
-    assert.ok(valid.outputs.includes('::set-output name=name::local-action'));
+    assert.deepEqual(valid.outputs, {
+      request_owner: 'request-owner',
+      request_repo: 'requests',
+      request_issue: '1',
+      action: 'fixture-owner/local-action',
+      owner: 'fixture-owner',
+      name: 'local-action',
+    });
 
     const missing = await checkIssue('### Action name\n\nNo action supplied');
     assert.equal(missing.result.result, 1);
     assert.deepEqual(missing.failures, ['Action to use not found']);
-    console.log('Local request parser smoke trial passed (2 cases; GitHub API mocked).');
+    assert.deepEqual(missing.outputs, {
+      request_owner: 'request-owner',
+      request_repo: 'requests',
+      request_issue: '1',
+    });
+
+    const shellPath = path.resolve(__dirname, '../../../../src/security-scan.sh');
+    const shellOutputPath = path.join(fixture, 'shell-output');
+    const missingConfigPath = path.join(fixture, 'missing-config-output');
+    const configuredOutputPath = path.join(fixture, 'configured-output');
+    const shellEnvironment = { ...process.env, GITHUB_OUTPUT: shellOutputPath };
+    execFileSync('bash', [
+      '-c',
+      'source "$1"; write_output languages "$TRIAL_LANGUAGES"; write_output collision "$TRIAL_COLLISION"',
+      'bash',
+      shellPath,
+    ], {
+      env: {
+        ...shellEnvironment,
+        TRIAL_LANGUAGES: '{\n  "JavaScript": 100\n}',
+        TRIAL_COLLISION: 'before\ngh-actions-output\nafter',
+      },
+    });
+    const shellOutputs = fs.readFileSync(shellOutputPath, 'utf8');
+    assert.equal(
+      shellOutputs,
+      'languages<<gh-actions-output\n{\n  "JavaScript": 100\n}\ngh-actions-output\ncollision<<gh-actions-output_\nbefore\ngh-actions-output\nafter\ngh-actions-output_\n',
+    );
+
+    execFileSync('bash', [
+      '-c',
+      'source "$1"; github_folder_checks',
+      'bash',
+      shellPath,
+    ], {
+      cwd: fixture,
+      env: { ...process.env, GITHUB_OUTPUT: missingConfigPath },
+    });
+    assert.equal(
+      fs.readFileSync(missingConfigPath, 'utf8'),
+      [
+        'has_github_folder=false',
+        'has_workflows_folder=false',
+        'has_dependabot_configuration=false',
+        'has_codeql_init=false',
+        'has_codeql_analyze=false',
+        '',
+      ].join('\n'),
+    );
+
+    fs.mkdirSync(path.join(fixture, 'action', '.github', 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(fixture, 'action', '.github', 'dependabot.yml'), 'version: 2\n');
+    fs.writeFileSync(
+      path.join(fixture, 'action', '.github', 'workflows', 'codeql.yml'),
+      [
+        'name: CodeQL',
+        'jobs:',
+        '  scan:',
+        '    steps:',
+        '      - uses: github/codeql-action/init@v3',
+        '      - uses: github/codeql-action/analyze@v3',
+        '',
+      ].join('\n'),
+    );
+    execFileSync('bash', [
+      '-c',
+      'source "$1"; github_folder_checks',
+      'bash',
+      shellPath,
+    ], {
+      cwd: fixture,
+      env: { ...process.env, GITHUB_OUTPUT: configuredOutputPath },
+    });
+    assert.equal(
+      fs.readFileSync(configuredOutputPath, 'utf8'),
+      [
+        'has_github_folder=true',
+        'has_dependabot_configuration=true',
+        'has_workflows_folder=true',
+        'workflow_with_codeql_init=action/.github/workflows/codeql.yml',
+        'has_codeql_init=true',
+        'workflow_with_codeql_analyze=action/.github/workflows/codeql.yml',
+        'has_codeql_analyze=true',
+        '',
+      ].join('\n'),
+    );
+
+    console.log('Local request parser and output smoke trial passed (2 parser cases; GitHub API mocked).');
   } finally {
     fs.rmSync(fixture, { recursive: true, force: true });
   }
