@@ -9,6 +9,15 @@ This repository is meant to hold the setup for requesting actions to be used int
 1. A progress comment links to the request workflow run, and the results of all the checks are added back into the request issue. The run link opens the latest attempt when a workflow is rerun.
 1. After reviewing the results and approving them, the action repo can be forked into your actions organization and users can start using them.
 
+Automated comments are tracked separately for request detection, security results,
+Dependabot results, and final signoff. Consecutive identical results from the same
+automation account are not posted again; changed results remain as history. Run
+links are ignored when comparing security-check comments, so a skipped duplicate
+keeps its earlier run link. Existing unmarked comments are not modified. The
+check is best-effort: simultaneous runs can both post before either sees the
+other's comment. The `GH_TOKEN` used for comment posting must be a user token
+that can read the authenticated user and list and create issue comments.
+
 # Video explanation
 [![YouTube Link](./src/github-actions-request.png)](https://youtu.be/hYvFrlzeU8o)
 

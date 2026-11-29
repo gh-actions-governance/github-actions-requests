@@ -5,19 +5,40 @@ const combineResults = require('./combine-results.js')
 
 function createGitHubMock() {
   let comment
+  const comments = []
   return {
     github: {
+      paginate: async () => [...comments],
       rest: {
+        users: { getAuthenticated: async () => ({ data: { login: 'automation' } }) },
         issues: {
           createComment: async (request) => {
             comment = request
+            comments.push({ user: { login: 'automation' }, body: request.body })
           }
         }
       }
     },
-    getComment: () => comment
+    getComment: () => comment,
+    comments
   }
 }
+
+test('suppresses unchanged results across runs but reports changed outcomes', async () => {
+  const mock = createGitHubMock()
+  const args = {
+    github: mock.github, owner: 'request-owner', repo: 'request-repo', issue_number: 49,
+    workflow_run_link: 'https://example.test/request/1',
+    codeql_run_link: 'https://example.test/codeql/1',
+    codeqlResult: { results_count: 2 }, codeqlJobStatus: 'success',
+    securityScanStatus: 'failure', fs: { existsSync: () => false }
+  }
+  await combineResults(args)
+  await combineResults({ ...args, workflow_run_link: 'https://example.test/request/2', codeql_run_link: 'https://example.test/codeql/2' })
+  assert.equal(mock.comments.length, 1)
+  await combineResults({ ...args, codeqlResult: { results_count: 3 } })
+  assert.equal(mock.comments.length, 2)
+})
 
 test('reports Linguist detections separately from selected and run CodeQL results', async () => {
   const mock = createGitHubMock()

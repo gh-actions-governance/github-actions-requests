@@ -83,18 +83,16 @@ jobs:
             ]
           }
 
+          const comparisonBody = commentBody.join('\n')
           commentBody.push(
             ``,
             `Workflow run: [View current progress](${process.env.WORKFLOW_RUN_URL})`
           )
 
-          // create comment letting the user know the results
-          await github.rest.issues.createComment({
-            owner,
-            repo,
-            issue_number,
-            body: commentBody.join('\n')
-          });
+          await require('./src/post-stage-comment.js')({
+            github, owner, repo, issue_number, stage: 'request-detection',
+            body: commentBody.join('\n'), comparisonBody, author: 'github-actions[bot]'
+          })
 
           return result
       env:

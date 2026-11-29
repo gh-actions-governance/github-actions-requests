@@ -75,12 +75,12 @@ module.exports = async ({
 
     commentBody.push.apply(commentBody, securityBody)
 
-    // create comment letting the user know the results
-    const result = await github.rest.issues.createComment({
-        owner,
-        repo,
-        issue_number,
-        body: commentBody.join('\n')
-    });
-    //console.log(`Issue created result: [${JSON.stringify(result)}]`)
+    const body = commentBody.join('\n')
+    let comparisonBody = body
+    for (const link of [workflow_run_link, codeql_run_link]) {
+        if (link) comparisonBody = comparisonBody.split(link).join('[workflow run]')
+    }
+    await require('./post-stage-comment.js')({
+        github, owner, repo, issue_number, stage: 'security-results', body, comparisonBody
+    })
 }  
