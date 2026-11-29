@@ -23,8 +23,10 @@ node .github/skills/request-process-trial/scripts/trial.js
 
 The script creates a local candidate repository with an `action.yml`, supplies
 mock request issues to the actual `src/find-action-from-issue.js` module, and
-checks the reported action and failure for a missing `uses:` entry. A nonzero
-exit means the smoke trial failed. It cleans up the temporary repository.
+checks the reported action and failure for a missing `uses:` entry. It also
+checks the parser's step outputs, multiline shell output handling, and the
+no-`.github` scan result. A nonzero exit means the smoke trial failed. It
+cleans up the temporary repository.
 This tests neither GitHub Actions YAML nor the scan, fork, approval, promotion,
 or remote permissions paths, and does not establish that an action is safe.
 
