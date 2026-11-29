@@ -11,7 +11,7 @@ module.exports = async ({github, owner, repo, languages}) => {
         
         const targetPath = ".github/workflows/codeql-analysis.yml"                                    
         console.log(`Uploading the CodeQL workflow to the forked repository`)
-        github.rest.repos.createOrUpdateFileContents({
+        await github.rest.repos.createOrUpdateFileContents({
             owner,
             repo,
             path: targetPath,
@@ -95,50 +95,25 @@ module.exports = async ({github, owner, repo, languages}) => {
       })
     }
 
-    function loadLanguagesToAnalyse(languages) {      
-      // goal is to replace the line below with only the languages we get from Linguist:
-      // language: [ 'cpp', 'csharp', 'go', 'java', 'javascript', 'python' ]
+    function loadLanguagesToAnalyse(languages) {
       console.log(`Languages inputs: [${JSON.stringify(languages)}]`)
-      let languagesToAnalyse = []
-      if (languages.C) {
-        languagesToAnalyse.push('cpp')
-      }
+      const getCodeQLLanguages = require('./get-codeql-languages.js')
+      const languagesToAnalyse = getCodeQLLanguages(languages)
 
-      if (languages.Csharp) {
-        languagesToAnalyse.push('csharp')
+      if (languagesToAnalyse.length === 0) {
+        throw new Error('Linguist did not detect any CodeQL-supported languages in the requested action')
       }
-      
-      if (languages.Go) {
-        languagesToAnalyse.push('go')
-      }
-
-      if (languages.Java) {
-        languagesToAnalyse.push('java')
-      }
-
-      if (languages.Python) {
-        languagesToAnalyse.push('python')
-      }
-      if (languages.JavaScript) {
-        languagesToAnalyse.push('javascript')
-      }      
 
       // convert to string for the YAML file
-      let languageString = 'language: ['
-      for (const language of languagesToAnalyse) {
-        languageString += `'${language}', `
-      }
-      // cut off last comma:
-      languageString = languageString.substring(0, languageString.length - 2) + ']'
+      const languageString = `language: [ ${languagesToAnalyse.map(language => `'${language}'`).join(', ')} ]`
 
-      return languageString
+      return { languageString, languagesToAnalyse }
     }
 
     console.log(`Looking at this repository: [${owner}/${repo}]`)
+    const { languageString, languagesToAnalyse } = loadLanguagesToAnalyse(languages)
     const ref = await deleteExistingWorkflows(github, owner, repo)
-
-    const languageString = loadLanguagesToAnalyse(languages)
     const targetPath = await addCodeQLworkflow(github, owner, repo, languageString)
 
-    return { ref, targetPath }
+    return { ref, targetPath, codeqlLanguages: languagesToAnalyse }
 }
