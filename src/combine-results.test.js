@@ -31,6 +31,7 @@ test('reports Linguist detections separately from selected and run CodeQL result
     detectedLanguages: { JavaScript: 80, Shell: 20 },
     languageDetectionStatus: 'success',
     codeqlLanguages: ['javascript'],
+    codeqlLanguageResults: [{language: 'javascript', status: 'success'}],
     codeqlScanStatus: 'success',
     codeqlJobStatus: 'success',
     securityScanStatus: 'failure',
@@ -40,8 +41,61 @@ test('reports Linguist detections separately from selected and run CodeQL result
   const body = mock.getComment().body
   assert.match(body, /Languages detected by GitHub Linguist\|completed\|JavaScript, Shell/)
   assert.match(body, /CodeQL-supported languages selected\|javascript\|This is the configured set/)
+  assert.match(body, /CodeQL languages scanned successfully\|javascript\|javascript: success/)
   assert.match(body, /CodeQL workflow run\|success\|\[CodeQL run\]/)
   assert.match(body, /CodeQL results\|2 result\(s\)/)
+})
+
+test('reports successful languages separately when another CodeQL language fails', async () => {
+  const mock = createGitHubMock()
+  await combineResults({
+    github: mock.github,
+    owner: 'request-owner',
+    repo: 'request-repo',
+    issue_number: 2,
+    codeql_run_link: 'https://github.com/fork-owner/action/actions/runs/124',
+    detectedLanguages: { JavaScript: 70, Python: 30 },
+    languageDetectionStatus: 'success',
+    codeqlLanguages: ['javascript', 'python'],
+    codeqlLanguageResults: [
+      {language: 'javascript', status: 'success'},
+      {language: 'python', status: 'failure'}
+    ],
+    codeqlScanStatus: 'partial',
+    codeqlJobStatus: 'success',
+    securityScanStatus: 'failure',
+    fs: { existsSync: () => false }
+  })
+
+  const body = mock.getComment().body
+  assert.match(body, /CodeQL-supported languages selected\|javascript, python\|This is the configured set/)
+  assert.match(body, /CodeQL languages scanned successfully\|javascript\|javascript: success; python: failure/)
+  assert.match(body, /CodeQL workflow run\|partial\|\[CodeQL run\]/)
+})
+
+test('reports no successful languages when every CodeQL language scan fails', async () => {
+  const mock = createGitHubMock()
+  await combineResults({
+    github: mock.github,
+    owner: 'request-owner',
+    repo: 'request-repo',
+    issue_number: 2,
+    codeql_run_link: 'https://github.com/fork-owner/action/actions/runs/125',
+    detectedLanguages: { Python: 100 },
+    languageDetectionStatus: 'success',
+    codeqlLanguages: ['python'],
+    codeqlLanguageResults: [{language: 'python', status: 'failure'}],
+    codeqlScanStatus: 'failure',
+    codeqlJobStatus: 'failure',
+    codeqlError: 'No CodeQL language scans completed successfully',
+    securityScanStatus: 'failure',
+    fs: { existsSync: () => false }
+  })
+
+  const body = mock.getComment().body
+  assert.match(body, /CodeQL languages scanned successfully\|None\|python: failure/)
+  assert.match(body, /CodeQL workflow run\|failure\|\[CodeQL run\]/)
+  assert.match(body, /CodeQL results\|Unavailable; CodeQL results were not retrieved successfully/)
 })
 
 test('reports a failed CodeQL run without implying results were retrieved', async () => {
@@ -55,6 +109,7 @@ test('reports a failed CodeQL run without implying results were retrieved', asyn
     detectedLanguages: { Shell: 100 },
     languageDetectionStatus: 'success',
     codeqlLanguages: [],
+    codeqlLanguageResults: [],
     codeqlScanStatus: 'failure',
     codeqlJobStatus: 'failure',
     codeqlError: 'No CodeQL-supported languages detected',
