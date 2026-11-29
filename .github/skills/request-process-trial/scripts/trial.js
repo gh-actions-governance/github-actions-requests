@@ -12,6 +12,12 @@ async function checkIssue(body) {
   const failures = [];
   const github = {
     rest: {
+      repos: {
+        async get(request) {
+          assert.deepEqual(request, { owner: 'fixture-owner', repo: 'local-action' });
+          return { data: { full_name: 'fixture-owner/local-action' } };
+        },
+      },
       issues: {
         async get(request) {
           assert.deepEqual(request, { owner: 'request-owner', repo: 'requests', issue_number: 1 });
