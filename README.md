@@ -19,6 +19,7 @@ Currently we run the following checks:
 - If we fork the repo and enable Dependabot, do we get Security Alerts? 
 - If we fork the repo and enable CodeQL, do we get Security Alerts?
 - Which source languages GitHub Linguist detects in the requested action? This list does not confirm CodeQL coverage.
+- Which detected languages were selected for CodeQL, and which per-language scans completed successfully? Partial and failed runs are reported separately.
 - If the action uses a container, we run a [Trivy](https://github.com/aquasecurity/trivy) scan and check the alerts.
 
 # Configuration

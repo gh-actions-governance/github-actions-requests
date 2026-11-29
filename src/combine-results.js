@@ -8,6 +8,7 @@ module.exports = async ({
     detectedLanguages = {},
     languageDetectionStatus,
     codeqlLanguages = [],
+    codeqlLanguageResults = [],
     codeqlScanStatus,
     codeqlJobStatus,
     codeqlError,
@@ -29,6 +30,17 @@ module.exports = async ({
             : codeqlJobStatus === 'skipped'
                 ? 'Unavailable (CodeQL job did not run)'
                 : 'None selected'
+    const successfulCodeQLLanguages = codeqlLanguageResults
+        .filter(result => result.status === 'success')
+        .map(result => result.language)
+    const successfulLanguagesText = codeqlLanguageResults.length > 0
+        ? (successfulCodeQLLanguages.length > 0 ? successfulCodeQLLanguages.join(', ') : 'None')
+        : codeqlLanguages.length > 0
+            ? 'Unavailable (per-language outcomes were not retrieved)'
+            : 'None selected'
+    const languageResultsText = codeqlLanguageResults.length > 0
+        ? codeqlLanguageResults.map(result => `${result.language}: ${result.status}`).join('; ')
+        : 'No per-language job outcomes available'
     const runStatus = codeqlScanStatus || (codeqlJobStatus === 'skipped' ? 'not run' : 'unknown')
     const hasCodeQLResults = codeqlJobStatus === 'success'
         && codeqlResult
@@ -45,6 +57,7 @@ module.exports = async ({
         `|---|---|---|`,
         `|Languages detected by GitHub Linguist|${languageDetectionStatus === 'success' ? 'completed' : 'failed'}|${detectedLanguageText}|`,
         `|CodeQL-supported languages selected|${selectedLanguagesText}|This is the configured set, not confirmation of per-language coverage|`,
+        `|CodeQL languages scanned successfully|${successfulLanguagesText}|${languageResultsText}|`,
         `|CodeQL workflow run|${runStatus}|${codeql_run_link ? `[CodeQL run](${codeql_run_link})` : 'No run link available'}|`,
         `|CodeQL results|${resultsText}|${codeqlError || (codeqlResult && codeqlResult.error) ? `Error: ${codeqlError || codeqlResult.error}` : ''}|`,
         ``

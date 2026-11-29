@@ -262,6 +262,7 @@ jobs:
       codeql: ${{ steps.get-codeql-results.outputs.codeql }}
       codeql_run_id: ${{ steps.CodeQL-inject.outputs.codeql_run_id }}
       codeql_languages: ${{ steps.CodeQL-inject.outputs.codeql_languages }}
+      codeql_language_results: ${{ steps.CodeQL-inject.outputs.codeql_language_results }}
       codeql_scan_status: ${{ steps.CodeQL-inject.outputs.codeql_scan_status }}
       codeql_error: ${{ steps.CodeQL-inject.outputs.codeql_error }}
     steps:
@@ -276,6 +277,7 @@ jobs:
         script: |
            core.setOutput('codeql_scan_status', 'failure')
            core.setOutput('codeql_run_id', '')
+           core.setOutput('codeql_language_results', '[]')
            try {
              const script = require('./src/inject-codeql.js')
              const getCodeQLLanguages = require('./src/get-codeql-languages.js')
@@ -291,14 +293,22 @@ jobs:
 
              const startAndWaitScript = require('./src/start-and-wait-codeql.js')
              console.log(`Using this repository: [${owner}/${repo}] with path [${targetPath}] and ref [${ref}]`)
-             const { scanResult, run_id } = await startAndWaitScript({github, owner, repo, path: targetPath, ref})
+             const { scanResult, run_id, scanStatus, languageResults } = await startAndWaitScript({
+               github,
+               owner,
+               repo,
+               path: targetPath,
+               ref,
+               languages: codeqlLanguages
+             })
              core.setOutput('codeql_run_id', String(run_id))
+             core.setOutput('codeql_scan_status', scanStatus)
+             core.setOutput('codeql_language_results', JSON.stringify(languageResults))
              if (scanResult !== 0) {
                throw new Error(`CodeQL workflow did not complete successfully (result ${scanResult})`)
              }
 
-             core.setOutput('codeql_scan_status', 'success')
-             console.log(`CodeQL workflow with run_id [${run_id}] completed successfully`)
+             console.log(`CodeQL workflow with run_id [${run_id}] completed with status [${scanStatus}]`)
            } catch (error) {
              core.setOutput('codeql_error', error.message)
              core.setFailed(error.message)
@@ -353,6 +363,7 @@ jobs:
           DETECTED_LANGUAGES: ${{ needs.get-languages-from-action.outputs.languages }}
           LANGUAGE_DETECTION_STATUS: ${{ needs.get-languages-from-action.result }}
           CODEQL_LANGUAGES: ${{ needs.codeql.outputs.codeql_languages }}
+          CODEQL_LANGUAGE_RESULTS: ${{ needs.codeql.outputs.codeql_language_results }}
           CODEQL_SCAN_STATUS: ${{ needs.codeql.outputs.codeql_scan_status }}
           CODEQL_JOB_STATUS: ${{ needs.codeql.result }}
           CODEQL_ERROR: ${{ needs.codeql.outputs.codeql_error }}
@@ -370,6 +381,7 @@ jobs:
             const codeqlResult = process.env.CODEQL_RESULT ? JSON.parse(process.env.CODEQL_RESULT) : null
             const detectedLanguages = process.env.DETECTED_LANGUAGES ? JSON.parse(process.env.DETECTED_LANGUAGES) : {}
             const codeqlLanguages = process.env.CODEQL_LANGUAGES ? JSON.parse(process.env.CODEQL_LANGUAGES) : []
+            const codeqlLanguageResults = process.env.CODEQL_LANGUAGE_RESULTS ? JSON.parse(process.env.CODEQL_LANGUAGE_RESULTS) : []
             const runId = process.env.CODEQL_RUN_ID
             const codeqlRunLink = runId && runId !== '0' ? `https://github.com/${process.env.FORK_OWNER}/${process.env.ACTION_NAME}/actions/runs/${runId}` : null
             const script = require('./src/combine-results.js')
@@ -384,6 +396,7 @@ jobs:
               detectedLanguages,
               languageDetectionStatus: process.env.LANGUAGE_DETECTION_STATUS,
               codeqlLanguages,
+              codeqlLanguageResults,
               codeqlScanStatus: process.env.CODEQL_SCAN_STATUS,
               codeqlJobStatus: process.env.CODEQL_JOB_STATUS,
               codeqlError: process.env.CODEQL_ERROR,

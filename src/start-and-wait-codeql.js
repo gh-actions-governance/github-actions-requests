@@ -1,10 +1,12 @@
-module.exports = async ({github, owner, repo, path, ref}) => {
+const getCodeQLJobResults = require('./get-codeql-job-results.js')
+
+module.exports = async ({github, owner, repo, path, ref, languages}) => {
 
     function getDateFromString(dateString) {
         return new Date(dateString)
     }
     
-    async function triggerScans(github, owner, repo, path, ref) {
+    async function triggerScans(github, owner, repo, path, ref, languages) {
 
         if (path.indexOf('/') > 0) { 
             const paths = path.split('/')
@@ -46,21 +48,19 @@ module.exports = async ({github, owner, repo, path, ref}) => {
 
             // wait for the scanner to finish
             if (run_id > 0) {                
-                const scanResult = await waitForScan(github, owner, repo, run_id, lastRun)
-                return {scanResult, run_id}
+                return await waitForScan(github, owner, repo, run_id, languages)
             }
             else {
                 console.log('No CodeQL runs found')
-                return {scanResult: 1, run_id}
+                return {scanResult: 1, run_id, scanStatus: 'failure', languageResults: []}
             }
         } catch (error) {
             throw error
         }
     }
 
-    async function waitForScan(github, owner, repo, run_id, lastRun) {
-        // todo: display the link so users can follow along
-        console.log(`Waiting for CodeQL run [${run_id}] that was created at [${lastRun}] to finish`)
+    async function waitForScan(github, owner, repo, run_id, languages) {
+        console.log(`Waiting for CodeQL run [${run_id}] to finish`)
         // https://docs.github.com/en/rest/reference/actions#get-a-workflow-run
         const {
           data: {name, status, conclusion, html_url}
@@ -71,42 +71,24 @@ module.exports = async ({github, owner, repo, path, ref}) => {
         })
         if (status !== 'completed') {
           await wait(15000)
-          return await waitForScan(github, owner, repo, run_id, lastRun)
+          return await waitForScan(github, owner, repo, run_id, languages)
         } 
         else {
-          if (conclusion !== 'success' && conclusion !== null) {
-            //throw new Error(`${name} concluded with status ${conclusion} (${html_url}).`)
-            console.log(`Workflow [${name}] concluded with status [${conclusion}]: ${html_url}`)
+          const {data: {jobs}} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
+            owner,
+            repo,
+            run_id
+          })
+          const scan = getCodeQLJobResults({jobs, languages, workflowConclusion: conclusion})
 
-            // load the jobs for the run and their results
-            const {
-                data
-            } = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs', {
-                owner,
-                repo,
-                run_id
-            })
-
-            // check each job
-            let successfullJobs = 0
-            console.log(`Job results:`)
-            for (const job of data.jobs) {
-                console.log(` - Job [${job.name}] status [${job.status}] conclusion [${job.conclusion}]`)
-                if (job.status === 'completed' && job.conclusion === 'success') {
-                    successfullJobs++
-                }
-            }
-
-            if (successfullJobs === 0) {
-                // post this information back into the request issue
-            }
-
-            return 1
+          console.log(`Workflow [${name}] concluded with status [${conclusion}]: ${html_url}`)
+          console.log(`CodeQL language results: ${JSON.stringify(scan.languageResults)}`)
+          return {
+            scanResult: scan.scanResult,
+            run_id,
+            scanStatus: scan.scanStatus,
+            languageResults: scan.languageResults
           }
-
-          // scan completed successfully
-          console.log(`Workflow [${name}] completed successfully: ${html_url}`)
-          return 0
         }
     }
 
@@ -119,7 +101,7 @@ module.exports = async ({github, owner, repo, path, ref}) => {
         })
     }
 
-    const success = await triggerScans(github, owner, repo, path, ref)
-    console.log(`CodeQL workflow completion result: ${success.scanResult > 0}`)
+    const success = await triggerScans(github, owner, repo, path, ref, languages)
+    console.log(`CodeQL workflow completion result: ${success.scanStatus}`)
     return success
 }
