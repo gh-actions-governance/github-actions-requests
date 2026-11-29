@@ -83,6 +83,11 @@ jobs:
             ]
           }
 
+          commentBody.push(
+            ``,
+            `Workflow run: [View current progress](${process.env.WORKFLOW_RUN_URL})`
+          )
+
           // create comment letting the user know the results
           await github.rest.issues.createComment({
             owner,
@@ -92,6 +97,8 @@ jobs:
           });
 
           return result
+      env:
+        WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   
   get-languages-from-action:
     name: Load action code languages
@@ -369,6 +376,7 @@ jobs:
           CODEQL_ERROR: ${{ needs.codeql.outputs.codeql_error }}
           CODEQL_RUN_ID: ${{ needs.codeql.outputs.codeql_run_id }}
           SECURITY_SCAN_STATUS: ${{ needs.check-action-security-setup.result }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FORK_OWNER: "${{ env.FORK_OWNER }}"
           ACTION_NAME: ${{ needs.find-action-name.outputs.name }}
           REQUEST_OWNER: ${{ needs.find-action-name.outputs.request_owner }}
@@ -391,6 +399,7 @@ jobs:
               owner: process.env.REQUEST_OWNER,
               repo: process.env.REQUEST_REPO,
               issue_number: process.env.REQUEST_ISSUE,
+              workflow_run_link: process.env.WORKFLOW_RUN_URL,
               codeql_run_link: codeqlRunLink,
               codeqlResult,
               detectedLanguages,
