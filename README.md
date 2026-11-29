@@ -9,6 +9,16 @@ This repository is meant to hold the setup for requesting actions to be used int
 1. A progress comment links to the request workflow run, and the results of all the checks are added back into the request issue. The run link opens the latest attempt when a workflow is rerun.
 1. After reviewing the results and approving them, the action repo can be forked into your actions organization and users can start using them.
 
+New forks are named `<upstream-owner>__<upstream-repository>` to keep the source
+visible in the destination name. They remain GitHub forks linked to the
+canonical upstream repository; workflows use the API's parent relationship
+rather than parsing the destination name. An existing fork of the same upstream
+is reused under its current name and is not renamed. If the destination name
+belongs to an unrelated repository, or multiple forks of the same upstream
+exist in the destination organization, the workflow stops rather than creating
+or selecting an ambiguous repository. A generated name over GitHub's
+100-character repository-name limit is also rejected.
+
 Automated comments are tracked separately for request detection, security results,
 Dependabot results, and final signoff. Consecutive identical results from the same
 automation account are not posted again; changed results remain as history. Run

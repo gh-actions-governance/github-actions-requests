@@ -22,6 +22,7 @@ jobs:
       action: ${{ steps.get-action.outputs.action }}
       owner: ${{ steps.get-action.outputs.owner }}
       name: ${{ steps.get-action.outputs.name }}
+      fork_name: ${{ steps.get-action.outputs.fork_name }}
       request_owner: ${{ steps.get-action.outputs.request_owner }}
       request_repo: ${{ steps.get-action.outputs.request_repo }}
       request_issue: ${{ steps.get-action.outputs.request_issue }}
@@ -79,28 +80,38 @@ jobs:
         github-token: ${{ secrets.GH_TOKEN }}
         # todo: wait for the actual scans to have been completed
         script: |
-           const script = require('./src/dependabot.js')                  
-           // note: owner is now the organization the FORK lives in:
-           let owner = "${{ env.fork-owner }}"
-           let repo = "${{ needs.find-action-name.outputs.name }}"
+           const script = require('./src/dependabot.js')
+           const { findExistingFork } = require('./src/fork-action.js')
+           const forkOwner = process.env.FORK_OWNER
+           const existingFork = await findExistingFork({
+             github,
+             sourceOwner: process.env.SOURCE_OWNER,
+             sourceRepo: process.env.SOURCE_REPO,
+             destinationOwner: forkOwner,
+             forkName: process.env.FORK_NAME
+           })
+           if (!existingFork) {
+             throw new Error(`No fork of ${process.env.SOURCE_OWNER}/${process.env.SOURCE_REPO} exists in ${forkOwner}`)
+           }
+           const forkRepo = existingFork.name
 
            // check if  dependabot security updates are enabled for the repo
            const enabledResult = await github.request('GET /repos/{owner}/{repo}/vulnerability-alerts', {
-             owner,
-             repo
+             owner: forkOwner,
+             repo: forkRepo
            })
 
            let results
            if (enabledResult && enabledResult.status === 204) { 
-            console.log(`Dependabot security alerts has been enabled for the repo ${owner}/${repo}, loading the alerts`)
-            results = await script({github, owner, repo})
+            console.log(`Dependabot security alerts has been enabled for the repo ${forkOwner}/${forkRepo}, loading the alerts`)
+            results = await script({github, owner: forkOwner, repo: forkRepo})
 
             console.log(`result: ${JSON.stringify(results)}`)
             core.setOutput('dependabot_high', results.high)
             core.setOutput('dependabot_moderate', results.moderate)
            }
            else {
-              console.log(`Dependabot security alerts have not been enabled for the repo ${owner}/${repo}, skipping the scan`)
+              console.log(`Dependabot security alerts have not been enabled for the repo ${forkOwner}/${forkRepo}, skipping the scan`)
               
               core.setOutput('dependabot_high', 999)
               core.setOutput('dependabot_moderate', 999)
@@ -122,20 +133,32 @@ jobs:
              `Found ${totalVulnerabilities} Dependabot security vulnerabilities: `,
              `${results.high} where high and ${results.moderate} where moderate.`,
              ``,
-             `Use this [link](https://github.com/${owner}/${repo}/security/dependabot) to verify the alerts.`
+             `Use this [link](https://github.com/${forkOwner}/${forkRepo}/security/dependabot) to verify the alerts.`
            ]
-           issue_number = `${{ needs.find-action-name.outputs.request_issue }}`
+           const issue_number = process.env.REQUEST_ISSUE
            console.log(`Commenting the information on issue with number: ${issue_number}`)
            console.log(`Body: [${body}]`)
 
            // comment in the right repository
-           owner = "${{ needs.find-action-name.outputs.request_owner }}"
-           repo = "${{ needs.find-action-name.outputs.request_repo }}"
-           console.log(`Posting the findings back into this repo: ${owner}/${repo} on issue ${issue_number}`)
+           const requestOwner = process.env.REQUEST_OWNER
+           const requestRepo = process.env.REQUEST_REPO
+           console.log(`Posting the findings back into this repo: ${requestOwner}/${requestRepo} on issue ${issue_number}`)
 
            await require('./src/post-stage-comment.js')({
-              github, owner, repo, issue_number, stage: 'dependabot-results',
+              github,
+              owner: requestOwner,
+              repo: requestRepo,
+              issue_number,
+              stage: 'dependabot-results',
               body: body.join('\n')
            })
+      env:
+        FORK_OWNER: ${{ env.fork-owner }}
+        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
+        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
+        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+        REQUEST_OWNER: ${{ needs.find-action-name.outputs.request_owner }}
+        REQUEST_REPO: ${{ needs.find-action-name.outputs.request_repo }}
+        REQUEST_ISSUE: ${{ needs.find-action-name.outputs.request_issue }}
 
             

@@ -15,6 +15,9 @@ on:
       name:  
         description: "owner/action name"
         value: ${{ jobs.find-action-name.outputs.name }}
+      fork_name:
+        description: "destination name for the action fork"
+        value: ${{ jobs.find-action-name.outputs.fork_name }}
       request_owner:  
         description: "owner of the request repo"
         value: ${{ jobs.find-action-name.outputs.request_owner }}
@@ -34,6 +37,7 @@ jobs:
       action: ${{ steps.get-action.outputs.action }}
       owner: ${{ steps.get-action.outputs.owner }}
       name: ${{ steps.get-action.outputs.name }}
+      fork_name: ${{ steps.get-action.outputs.fork_name }}
       request_owner: ${{ steps.get-action.outputs.request_owner }}
       request_repo: ${{ steps.get-action.outputs.request_repo }}
       request_issue: ${{ steps.get-action.outputs.request_issue }}

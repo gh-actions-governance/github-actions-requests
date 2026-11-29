@@ -64,7 +64,8 @@ test('keeps normal repository names unchanged', async () => {
     request_issue: '1',
     action: 'fixture-owner/local-action',
     owner: 'fixture-owner',
-    name: 'local-action'
+    name: 'local-action',
+    fork_name: 'fixture-owner__local-action'
   })
   assert.deepEqual(result.repositoryRequests, [{ owner: 'fixture-owner', repo: 'local-action' }])
   assert.deepEqual(result.failures, [])
@@ -80,6 +81,7 @@ test('uses the canonical repository while preserving action subpath and ref', as
   assert.equal(result.outputs.action, 'new-owner/new-repo/subdir/action@v2')
   assert.equal(result.outputs.owner, 'new-owner')
   assert.equal(result.outputs.name, 'new-repo')
+  assert.equal(result.outputs.fork_name, 'new-owner__new-repo')
   assert.deepEqual(result.repositoryRequests, [{ owner: 'old-owner', repo: 'old-repo' }])
   assert.deepEqual(result.failures, [])
 })

@@ -57,6 +57,7 @@ async function main() {
       action: 'fixture-owner/local-action',
       owner: 'fixture-owner',
       name: 'local-action',
+      fork_name: 'fixture-owner__local-action',
     });
 
     const missing = await checkIssue('### Action name\n\nNo action supplied');
