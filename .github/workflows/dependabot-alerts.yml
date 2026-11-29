@@ -133,11 +133,9 @@ jobs:
            repo = "${{ needs.find-action-name.outputs.request_repo }}"
            console.log(`Posting the findings back into this repo: ${owner}/${repo} on issue ${issue_number}`)
 
-           github.rest.issues.createComment({
-              owner,
-              repo,
-              issue_number,
+           await require('./src/post-stage-comment.js')({
+              github, owner, repo, issue_number, stage: 'dependabot-results',
               body: body.join('\n')
-            });
+           })
 
             

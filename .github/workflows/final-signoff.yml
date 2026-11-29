@@ -69,12 +69,9 @@ jobs:
               `Go to [${linkUrl}](${linkUrl}) to see the action repository.`
           ]          
 
-          // create comment letting the user know the results
-          const commentResult = await github.rest.issues.createComment({
-            owner: request_owner,
-            repo: request_repo,
-            issue_number: request_issue,
-            body: commentBody.join('\n')
-          });
+          await require('./src/post-stage-comment.js')({
+            github, owner: request_owner, repo: request_repo, issue_number: request_issue,
+            stage: 'final-signoff', body: commentBody.join('\n')
+          })
 
           // todo?: close the issue, maybe the users need to do that themselves?
