@@ -60,9 +60,30 @@ module.exports = async ({github, owner, repo, issue_number, core}) => {
 
   // return action
   if (result === 0) {
-    let index = action.indexOf('/')
-    let actionOwner = action.substring(0, index)
-    let actionName = action.substring(index+1)
+    const actionMatch = action.match(/^([^/]+)\/([^/@]+)(.*)$/)
+    if (!actionMatch) {
+      throw new Error(`Could not parse action repository from [${action}]`)
+    }
+
+    const [, requestedOwner, requestedName, actionSuffix] = actionMatch
+    let repository
+    try {
+      ({ data: repository } = await github.rest.repos.get({
+        owner: requestedOwner,
+        repo: requestedName,
+      }))
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      throw new Error(`Could not resolve action repository [${requestedOwner}/${requestedName}]: ${reason}`)
+    }
+
+    const canonicalRepository = repository?.full_name
+    if (typeof canonicalRepository !== 'string' || !/^[^/]+\/[^/]+$/.test(canonicalRepository)) {
+      throw new Error(`Repository lookup did not return a canonical full name for [${requestedOwner}/${requestedName}]`)
+    }
+
+    const [actionOwner, actionName] = canonicalRepository.split('/')
+    action = `${canonicalRepository}${actionSuffix}`
 
     console.log(`Found owner:${actionOwner}`)
     console.log(`Found action:${actionName}`)
