@@ -1,41 +1,62 @@
-const { secureHeapUsed } = require("crypto")
-
-module.exports = async ({github, owner, repo, issue_number, codeql_run_link, codeqlResult, securityScanResult, fs}) => {
+module.exports = async ({
+    github,
+    owner,
+    repo,
+    issue_number,
+    codeql_run_link,
+    codeqlResult,
+    detectedLanguages = {},
+    languageDetectionStatus,
+    codeqlLanguages = [],
+    codeqlScanStatus,
+    codeqlJobStatus,
+    codeqlError,
+    securityScanStatus,
+    securityScanResult,
+    fs
+}) => {
 
     console.log(``)
     console.log(`Looking at this repository: [${owner}/${repo}] with issue number [${issue_number}]`)
-    console.log(`CodeQL scan results:`)
-    console.log(`- url: ${codeqlResult.url}`)
-    console.log(`- results.count: [${codeqlResult.results_count}]`)
-    console.log(`- environment: [${codeqlResult.environment}]`)
-    console.log(`- created_at: [${codeqlResult.created_at}]`)
-    console.log(`- securityScanResults: [${securityScanResult}]`)
-    
-    let codeQLSymbol = ''
-    if (codeqlResult.results_count === 0) {
-        codeQLSymbol = ':white_check_mark:'
-    }
-    else {
-        codeQLSymbol = ':x:'
-    }
+    const languageNames = Object.keys(detectedLanguages).sort()
+    const detectedLanguageText = languageDetectionStatus === 'success'
+        ? (languageNames.length > 0 ? languageNames.join(', ') : 'None detected')
+        : `Unavailable (Linguist job ${languageDetectionStatus || 'did not complete'})`
+    const selectedLanguagesText = codeqlLanguages.length > 0
+        ? codeqlLanguages.join(', ')
+        : codeqlError
+            ? 'Unavailable (CodeQL setup failed)'
+            : codeqlJobStatus === 'skipped'
+                ? 'Unavailable (CodeQL job did not run)'
+                : 'None selected'
+    const runStatus = codeqlScanStatus || (codeqlJobStatus === 'skipped' ? 'not run' : 'unknown')
+    const hasCodeQLResults = codeqlJobStatus === 'success'
+        && codeqlResult
+        && Number.isFinite(codeqlResult.results_count)
+        && !codeqlResult.error
+    const resultsText = hasCodeQLResults
+        ? `${codeqlResult.results_count} result(s)`
+        : 'Unavailable; CodeQL results were not retrieved successfully'
 
     let commentBody = [
-        `:robot: Found these results:`,
+        `:robot: Automated check results:`,
         ``,
-        `|Check|Results|Links|`,
+        `|Check|Outcome|Details|`,
         `|---|---|---|`,
-        `|CodeQL on the forked repo|${codeQLSymbol}|[CodeQL run](${codeql_run_link})|`,
+        `|Languages detected by GitHub Linguist|${languageDetectionStatus === 'success' ? 'completed' : 'failed'}|${detectedLanguageText}|`,
+        `|CodeQL-supported languages selected|${selectedLanguagesText}|This is the configured set, not confirmation of per-language coverage|`,
+        `|CodeQL workflow run|${runStatus}|${codeql_run_link ? `[CodeQL run](${codeql_run_link})` : 'No run link available'}|`,
+        `|CodeQL results|${resultsText}|${codeqlError || (codeqlResult && codeqlResult.error) ? `Error: ${codeqlError || codeqlResult.error}` : ''}|`,
         ``
     ]   
 
-    // load the securityScanResult file    
-    const scanResult = fs.readFileSync(securityScanResult);
-    console.log(`scanResult: [${scanResult}]`)
-    let securityBody = [
-        ``,
-        `Security scan: `,
-        `${scanResult}`
-    ]
+    let securityBody
+    if (securityScanStatus === 'success' && fs.existsSync(securityScanResult)) {
+        const scanResult = fs.readFileSync(securityScanResult, 'utf8')
+        securityBody = ['', 'Security scan:', scanResult]
+    } else {
+        securityBody = ['', `Security scan: unavailable (job ${securityScanStatus || 'did not complete'}).`]
+    }
 
     commentBody.push.apply(commentBody, securityBody)
 
