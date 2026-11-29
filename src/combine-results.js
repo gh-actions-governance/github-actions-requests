@@ -3,6 +3,7 @@ module.exports = async ({
     owner,
     repo,
     issue_number,
+    workflow_run_link,
     codeql_run_link,
     codeqlResult,
     detectedLanguages = {},
@@ -58,6 +59,7 @@ module.exports = async ({
         `|Languages detected by GitHub Linguist|${languageDetectionStatus === 'success' ? 'completed' : 'failed'}|${detectedLanguageText}|`,
         `|CodeQL-supported languages selected|${selectedLanguagesText}|This is the configured set, not confirmation of per-language coverage|`,
         `|CodeQL languages scanned successfully|${successfulLanguagesText}|${languageResultsText}|`,
+        `|Request workflow run|${workflow_run_link ? 'available' : 'unavailable'}|${workflow_run_link ? `[View workflow run](${workflow_run_link})` : 'No run link available'}|`,
         `|CodeQL workflow run|${runStatus}|${codeql_run_link ? `[CodeQL run](${codeql_run_link})` : 'No run link available'}|`,
         `|CodeQL results|${resultsText}|${codeqlError || (codeqlResult && codeqlResult.error) ? `Error: ${codeqlError || codeqlResult.error}` : ''}|`,
         ``

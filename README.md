@@ -6,7 +6,7 @@ This repository is meant to hold the setup for requesting actions to be used int
 1. The review team gets a notification about the new issue (using this action: [issue-comment-tag](https://github.com/devops-actions/issue-comment-tag))
 1. After manual review, the review team labels the issue with `security-check`
 1. The workflow `Issue labeled security scan` is triggered, executing several automated checks.
-1. The results of all the checks are added back into the request issue.
+1. A progress comment links to the request workflow run, and the results of all the checks are added back into the request issue. The run link opens the latest attempt when a workflow is rerun.
 1. After reviewing the results and approving them, the action repo can be forked into your actions organization and users can start using them.
 
 # Video explanation

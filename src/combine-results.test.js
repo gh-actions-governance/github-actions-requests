@@ -26,6 +26,7 @@ test('reports Linguist detections separately from selected and run CodeQL result
     owner: 'request-owner',
     repo: 'request-repo',
     issue_number: 49,
+    workflow_run_link: 'https://github.com/request-owner/request-repo/actions/runs/456',
     codeql_run_link: 'https://github.com/fork-owner/action/actions/runs/123',
     codeqlResult: { results_count: 2 },
     detectedLanguages: { JavaScript: 80, Shell: 20 },
@@ -42,6 +43,7 @@ test('reports Linguist detections separately from selected and run CodeQL result
   assert.match(body, /Languages detected by GitHub Linguist\|completed\|JavaScript, Shell/)
   assert.match(body, /CodeQL-supported languages selected\|javascript\|This is the configured set/)
   assert.match(body, /CodeQL languages scanned successfully\|javascript\|javascript: success/)
+  assert.match(body, /Request workflow run\|available\|\[View workflow run\]\(https:\/\/github.com\/request-owner\/request-repo\/actions\/runs\/456\)/)
   assert.match(body, /CodeQL workflow run\|success\|\[CodeQL run\]/)
   assert.match(body, /CodeQL results\|2 result\(s\)/)
 })
@@ -105,6 +107,7 @@ test('reports a failed CodeQL run without implying results were retrieved', asyn
     owner: 'request-owner',
     repo: 'request-repo',
     issue_number: 49,
+    workflow_run_link: 'https://github.com/request-owner/request-repo/actions/runs/789',
     codeql_run_link: null,
     detectedLanguages: { Shell: 100 },
     languageDetectionStatus: 'success',
@@ -120,6 +123,7 @@ test('reports a failed CodeQL run without implying results were retrieved', asyn
   const body = mock.getComment().body
   assert.match(body, /Languages detected by GitHub Linguist\|completed\|Shell/)
   assert.match(body, /CodeQL-supported languages selected\|Unavailable \(CodeQL setup failed\)/)
+  assert.match(body, /Request workflow run\|available\|\[View workflow run\]\(https:\/\/github.com\/request-owner\/request-repo\/actions\/runs\/789\)/)
   assert.match(body, /CodeQL workflow run\|failure\|No run link available/)
   assert.match(body, /CodeQL results\|Unavailable; CodeQL results were not retrieved successfully\|Error: No CodeQL-supported languages detected/)
   assert.match(body, /Security scan: unavailable \(job failure\)/)
@@ -144,5 +148,6 @@ test('distinguishes an unrun CodeQL job from an empty language selection', async
 
   const body = mock.getComment().body
   assert.match(body, /CodeQL-supported languages selected\|Unavailable \(CodeQL job did not run\)/)
+  assert.match(body, /Request workflow run\|unavailable\|No run link available/)
   assert.match(body, /CodeQL workflow run\|not run\|No run link available/)
 })
