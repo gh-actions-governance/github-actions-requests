@@ -82,6 +82,12 @@ contains an outdated Docker documentation URL; the current guide is
 [Creating a Docker container action](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-a-docker-container-action).
 
 # Configuration
+The security workflow's request-detection job explicitly grants its
+`GITHUB_TOKEN` `contents: read` for checkout and repository lookup, and
+`issues: write` to read request issues and post progress comments. This
+job-level grant works with a read-only repository token default and does not
+grant write access to the other jobs or to sandbox and hosting repositories.
+
 The scan and signoff workflows use a hybrid authentication setup. Configure
 these Actions variables and secrets in the request repository:
 
