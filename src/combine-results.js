@@ -15,7 +15,8 @@ module.exports = async ({
     codeqlError,
     securityScanStatus,
     securityScanResult,
-    fs
+    fs,
+    commentAuthor
 }) => {
 
     console.log(``)
@@ -81,6 +82,7 @@ module.exports = async ({
         if (link) comparisonBody = comparisonBody.split(link).join('[workflow run]')
     }
     await require('./post-stage-comment.js')({
-        github, owner, repo, issue_number, stage: 'security-results', body, comparisonBody
+        github, owner, repo, issue_number, stage: 'security-results', body, comparisonBody,
+        author: commentAuthor
     })
 }  
