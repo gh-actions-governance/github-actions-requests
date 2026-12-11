@@ -86,11 +86,5 @@ module.exports = async ({github, owner, repo}) => {
         console.log(`Found ${alertCountsBySeverity[severity]} open alerts with severity '${severity.toUpperCase()}'`)
     }
 
-    // Keep the existing workflow inputs available until it consumes alertCountsBySeverity.
-    return {
-        totalAlerts,
-        alertCountsBySeverity,
-        high: alertCountsBySeverity.high,
-        moderate: alertCountsBySeverity.moderate
-    }
+    return {totalAlerts, alertCountsBySeverity}
 }

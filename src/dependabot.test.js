@@ -56,9 +56,7 @@ test('paginates open alerts and counts every alert by severity', async () => {
       moderate: 1,
       low: 1,
       unknown: 1
-    },
-    high: 2,
-    moderate: 1
+    }
   })
   assert.equal(requests.length, 2)
   assert.equal(requests[0].variables.after, null)
@@ -89,9 +87,7 @@ test('returns zero only after a complete empty result', async () => {
       moderate: 0,
       low: 0,
       unknown: 0
-    },
-    high: 0,
-    moderate: 0
+    }
   })
 })
 

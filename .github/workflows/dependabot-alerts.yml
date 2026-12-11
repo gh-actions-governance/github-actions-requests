@@ -119,51 +119,24 @@ jobs:
         github-token: ${{ steps.sandbox-token.outputs.token }}
         # todo: wait for the actual scans to have been completed
         script: |
-           const script = require('./src/dependabot.js')
+           const loadDependabotAlerts = require('./src/load-dependabot-alerts.js')
+           const collectAlerts = require('./src/dependabot.js')
+           const createReport = require('./src/dependabot-report.js')
            const forkOwner = process.env.FORK_OWNER
            const forkRepo = process.env.FORK_REPO
 
-           // check if  dependabot security updates are enabled for the repo
-           const enabledResult = await github.request('GET /repos/{owner}/{repo}/vulnerability-alerts', {
+           const {results, unavailableReason} = await loadDependabotAlerts({
+             github,
              owner: forkOwner,
-             repo: forkRepo
+             repo: forkRepo,
+             collectAlerts
            })
-
-           let results
-           if (enabledResult && enabledResult.status === 204) { 
-            console.log(`Dependabot security alerts has been enabled for the repo ${forkOwner}/${forkRepo}, loading the alerts`)
-            results = await script({github, owner: forkOwner, repo: forkRepo})
-
-            console.log(`result: ${JSON.stringify(results)}`)
-            core.setOutput('dependabot_high', results.high)
-            core.setOutput('dependabot_moderate', results.moderate)
-           }
-           else {
-              console.log(`Dependabot security alerts have not been enabled for the repo ${forkOwner}/${forkRepo}, skipping the scan`)
-              
-              core.setOutput('dependabot_high', 999)
-              core.setOutput('dependabot_moderate', 999)
-              
-              results = {high: 999, moderate: 999}
+           if (results) {
+             console.log(`result: ${JSON.stringify(results)}`)
            }
 
-           const totalVulnerabilities = results.high + results.moderate
-           let status
-           if (totalVulnerabilities > 1) {
-             status = '⚠️'
-           }
-           else {
-              status = '✅'
-           }
-           let body = [
-             `:robot: Check completed with result: ${status}`,
-             ``,
-             `Found ${totalVulnerabilities} Dependabot security vulnerabilities: `,
-             `${results.high} where high and ${results.moderate} where moderate.`,
-             ``,
-             `Use this [link](https://github.com/${forkOwner}/${forkRepo}/security/dependabot) to verify the alerts.`
-           ]
-           core.setOutput('body', body.join('\n'))
+           const body = createReport({results, unavailableReason, forkOwner, forkRepo})
+           core.setOutput('body', body)
       env:
         FORK_OWNER: ${{ env.fork-owner }}
         FORK_REPO: ${{ steps.fork.outputs.repo_name }}
