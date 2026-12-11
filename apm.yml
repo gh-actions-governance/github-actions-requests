@@ -1,0 +1,9 @@
+name: github-actions-requests
+version: 1.0.0
+description: Manual review skills for GitHub Actions requests.
+license: MIT
+targets:
+  - copilot
+dependencies:
+  apm:
+    - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review#063f116ce826362d1bd39c2a4277b9c54b7da3ef
