@@ -1,6 +1,7 @@
 const WORKFLOW_FILE = 'codeql-analysis.yml'
 const ANALYSIS_ATTEMPTS = 12
 const ANALYSIS_INTERVAL_MS = 5000
+const getCodeQLAnalysisRef = require('./get-codeql-analysis-ref.js')
 
 module.exports = async ({
   github,
@@ -44,8 +45,19 @@ module.exports = async ({
     scanResult.error = `Correlated CodeQL workflow run [${run.id}] did not report its attempt number`
     return scanResult
   }
+  if (typeof run.head_sha !== 'string' || run.head_sha.length === 0) {
+    scanResult.error = `Correlated CodeQL workflow run [${run.id}] did not report its commit SHA`
+    return scanResult
+  }
+  let analysisRef
+  try {
+    analysisRef = getCodeQLAnalysisRef(run.head_branch)
+  } catch (error) {
+    scanResult.error = `Correlated CodeQL workflow run [${run.id}] has an invalid head branch: ${error.message}`
+    return scanResult
+  }
   scanResult.run_id = run.id
-  scanResult.ref = run.ref
+  scanResult.ref = analysisRef
   scanResult.commit_sha = run.head_sha
 
   let jobs
@@ -85,7 +97,7 @@ module.exports = async ({
       ({data: analyses} = await github.rest.codeScanning.listRecentAnalyses({
         owner,
         repo,
-        ref: run.ref,
+        ref: analysisRef,
         per_page: 100
       }))
     } catch (error) {
@@ -98,7 +110,7 @@ module.exports = async ({
     const seenCategories = new Set()
     for (const analysis of analyses) {
       const language = expectedCategories.get(analysis.category)
-      if (language && analysis.commit_sha === run.head_sha && analysis.ref === run.ref
+      if (language && analysis.commit_sha === run.head_sha && analysis.ref === analysisRef
         && !seenCategories.has(analysis.category)) {
         seenCategories.add(analysis.category)
         if (analysis.error) {

@@ -2,6 +2,8 @@ const assert = require('node:assert/strict')
 const test = require('node:test')
 
 const startAndWaitCodeQL = require('./start-and-wait-codeql.js')
+const HEAD_SHA = '0123456789abcdef0123456789abcdef01234567'
+const OLD_SHA = 'fedcba9876543210fedcba9876543210fedcba98'
 
 function createGitHubMock({runs, jobs}) {
   const requests = []
@@ -11,7 +13,7 @@ function createGitHubMock({runs, jobs}) {
       request: async (route, parameters) => {
         requests.push({route, parameters})
         if (route === 'GET /repos/{owner}/{repo}/git/ref/{ref}') {
-          return {data: {object: {sha: 'revision-123'}}}
+          return {data: {object: {sha: HEAD_SHA}}}
         }
         if (route === 'POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches') {
           return {status: 204}
@@ -40,10 +42,10 @@ function createGitHubMock({runs, jobs}) {
 test('waits for the run matching dispatch ID, workflow, ref, and revision', async () => {
   const {github, requests} = createGitHubMock({
     runs: [
-      {id: 100, display_title: 'CodeQL scan request 456', event: 'workflow_dispatch', head_branch: 'main', head_sha: 'revision-123'},
-      {id: 101, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'main', head_sha: 'old-revision'},
-      {id: 102, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'other', head_sha: 'revision-123'},
-      {id: 103, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'main', head_sha: 'revision-123', ref: 'refs/heads/main'}
+      {id: 100, display_title: 'CodeQL scan request 456', event: 'workflow_dispatch', head_branch: 'main', head_sha: HEAD_SHA},
+      {id: 101, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'main', head_sha: OLD_SHA},
+      {id: 102, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'other', head_sha: HEAD_SHA},
+      {id: 103, display_title: 'CodeQL scan request 123', event: 'workflow_dispatch', head_branch: 'main', head_sha: HEAD_SHA}
     ],
     jobs: [
       {name: 'Analyze (javascript)', status: 'completed', conclusion: 'success'},
@@ -67,7 +69,7 @@ test('waits for the run matching dispatch ID, workflow, ref, and revision', asyn
     run_id: 103,
     run_url: 'https://example.test/run/123',
     ref: 'refs/heads/main',
-    head_sha: 'revision-123',
+    head_sha: HEAD_SHA,
     scanStatus: 'partial',
     languageResults: [
       {language: 'javascript', status: 'success'},
