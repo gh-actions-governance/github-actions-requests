@@ -135,7 +135,9 @@ Use **Re-run all jobs**, not **Re-run failed jobs**, when using GitHub's rerun U
 Partial reruns that retain an earlier attempt's destination or correlation are
 rejected before minting the scan token or creating/publishing a snapshot.
 Reporting-only reruns are explicitly marked stale rather than presented as a
-fresh full test. To pin multiple attempts to identical source, use the full
+fresh full test. Cleanup likewise refuses stale partial reruns; if an earlier
+cleanup was unverified, an administrator must inspect and disable Actions on
+that earlier repository manually. To pin multiple attempts to identical source, use the full
 commit SHA; a moving tag or branch can resolve differently next time.
 
 | Stage | What the test actually does |
@@ -144,8 +146,9 @@ commit SHA; a moving tag or branch can resolve differently next time.
 | Trivy, when applicable | Uses the existing JSON-report scanner for root Docker actions with `Dockerfile` or `docker://...` metadata. Building a Dockerfile executes untrusted instructions on the credential-free disposable inspection runner. Other image paths, missing tools and invalid reports are failures/unavailable, not zero findings. |
 | Fresh test repository | Disables Actions before publishing source. Imports tracked Git objects without checking out or executing candidate code in the credentialed control job. Removes upstream workflows, scheduled Dependabot configuration and auto-loaded CodeQL configuration **only from the new snapshot**; no workflow is injected. The synthetic root commit has no upstream history; other tracked source/license files remain. Existing forks are never consulted or modified. |
 | CodeQL default setup | Allows only the official checkout/CodeQL actions, temporarily enables Actions, and configures default setup with the selected languages and a standard GitHub-hosted runner. Polls the exact run ID returned by that API and requires matching repository, snapshot SHA, branch, successful conclusion, configuration and fresh per-language analyses. Reused configurations, inherited custom CodeQL configuration properties, missing run IDs, stale or delayed analyses, failed scans and unsupported languages cannot become clean results. Managed analysis can process untrusted source only in the disposable repository, never with the App key or PAT. |
-| Dependabot | Enables vulnerability alerts on the new repository and retrieves all pages of visible open alerts, including critical severity. This does not enable scheduled version updates or prove dependency/advisory processing has completed. Alert visibility is always reported as **UNVERIFIED readiness**; an empty response is not a clean scan. API failures are unavailable. |
-| Actions cleanup | After collecting results, disables Actions, cancels unfinished runs, waits for them to stop and reads the setting back. Runs after both success and failure, plus in an independent `always()` job with a fresh cleanup token for timeout/skipped-job recovery. Repository IDs are checked before changing settings. Failed cleanup is a visible failure, never an assertion that Actions are off. |
+| Dependabot | Enables vulnerability alerts, then observes them **after Actions shutdown is verified**. Inventories tracked snapshot manifests/lockfiles, corroborates exact supported package identities against an asynchronously exported GitHub SBOM, and polls all alert states with bounded backoff. Keeps open, dismissed, auto-dismissed and fixed findings separate, including package, manifest, advisory and timestamps. Readiness remains **UNVERIFIED** even with an empty response or corroborated graph; neither proves advisory processing completed. |
+| Independent lockfile scan | On a separate secret-free runner, copies only allowlisted regular tracked lockfiles from the original source SHA into a temporary directory. Runs pinned Trivy with offline dependency resolution, no package installation or lifecycle scripts, and trusted empty config/ignore files. Records scanner/database identity, raw JSON, findings and missing/unsupported coverage. This is separate from Dependabot and the container scan. |
+| Actions cleanup | After CodeQL finishes or fails, disables Actions, cancels unfinished runs, waits for them to stop and reads the setting back **before waiting for native Dependabot**. If shutdown cannot be verified, native observation is skipped. An independent `always()` job with a fresh cleanup token handles timeout/skipped-job recovery. Repository IDs are checked before changing settings. Failed cleanup is a visible failure, never an assertion that Actions are off. |
 | Reporting | Appends attempt-specific results, cleanup status and run links to this test issue; original source-inspection outputs and Trivy JSON are in the request run's artifact. A separate `security-test-evidence` JSON artifact records both SHAs, source repository, request issue/run/attempt, scanner applicability/results, excluded paths and cleanup status, with `test_only: true` and `promotion_authorized: false`. Inspection failure does not prevent independent CodeQL/Dependabot attempts. Approval and promotion are deliberately excluded. |
 
 This is the full **applicable automated test path**, not an end-to-end approval
@@ -158,7 +161,7 @@ contents are not materialized, and source under the removed automation/config
 paths is not included in CodeQL coverage. Runtime downloads, bundled code, malicious
 behavior, source license obligations and production usability still require
 manual review. Organization policies or unavailable hosted tools can block a
-stage. The scan job is bounded to 40 minutes; cleanup has its own token/job.
+stage. The scan job is bounded to 45 minutes; cleanup has its own token/job.
 Default setup does not attest to the original upstream SHA or authorize
 promotion of an upstream fork. How production signoff binds scans to a promoted
 commit is a separate, unresolved publication design, not decided by this test
@@ -182,11 +185,73 @@ and remove retained disposable repositories when no longer needed; there is no
 automatic cleanup or permission to delete other repositories or findings.
 Normal issue-open project/notification workflows may still run as usual.
 
+### Dependency evidence and positive control
+
+The `dependabot-evidence-<run>-<attempt>` artifact contains the complete native
+observation, pinned snapshot SHA, tracked manifest/blob identities, graph
+coverage and detailed alerts. The issue comment and main evidence artifact
+contain a bounded summary. Collection uses at most eight observations within
+a five-minute budget, with exponential backoff and rate-limit headers. A
+rate-limit delay beyond the budget ends observation rather than sleeping
+indefinitely. API calls in flight can add their request timeout. Inventory,
+SBOM and alert API failures are explicit; previous observations may be retained
+as evidence but do not override an unavailable final status.
+
+Results distinguish `findings-observed`, `no-findings-observed` and `unavailable`,
+with an observation-limit flag. **No result is called a passed/clean Dependabot
+scan.** Dismissed and auto-dismissed alerts are not silently treated as fixed.
+The [asynchronous SBOM export API](https://docs.github.com/en/rest/dependency-graph/sboms)
+corroborates graph contents only: export completion does not attest to the
+snapshot SHA or completion of advisory evaluation. Snapshot branch identity is
+checked throughout. An unchanged branch is not a substitute for that missing
+GitHub attestation.
+
+Native graph corroboration currently extracts exact package identities from
+npm lockfile v1/v2/v3 and npm shrinkwrap files. Other recognized manifests and
+lockfiles, linked/workspace packages, unresolved versions, oversized files,
+symlinks and missing graph packages remain visibly unverified/partial. The
+recognized filename list is in `src/dependency-inventory.js`; absence of a
+recognized manifest does not prove absence of dependencies. Dependencies in
+removed workflows, vendored/bundled code and runtime downloads are not covered
+by this inventory.
+
+The independent `dependency-scan-<run>-<attempt>` artifact instead binds Trivy's
+static lockfile report to the **original source SHA**. It includes the raw
+report, scanner version and vulnerability-database metadata. Recognized
+lockfiles without package results are unverified, not zero findings; manifests
+without supported lockfiles are partial. Trivy does not install dependencies,
+build projects, run package scripts or read candidate scanner policies. It
+still processes untrusted data and downloads its vulnerability database, so it
+runs only on the secret-free disposable runner. The timestamped database and
+coverage limitations matter even when no vulnerabilities are observed.
+
+For an explicitly authorized integration check, dispatch **Check isolated
+Dependabot positive control** from the default branch after the same
+environment/App/PAT setup. Approve only the named new
+`security-test-1-<run>-<attempt>` disposable target. It publishes only two inert
+fixture files as real manifests in that new repository, with Actions disabled
+before publication; it never installs or executes their vulnerable dependency.
+The fixture pins lodash 4.17.20 and requires open advisory
+`GHSA-35jh-r3h4-6jhm` on root `package-lock.json`, plus corroborated graph coverage.
+Failure, timeout, dismissal, wrong package/path, or unavailable evidence fails
+the positive control. The original fixture names end in `.fixture`, so ordinary
+dependency discovery in this request repository does not treat them as package
+manifests. Candidate snapshots are never modified to include this canary.
+
+The canary has its own artifact and independent cleanup job, remains isolated
+from real issues and production signoff, and retains its repository for manual
+administrator cleanup. Use **Re-run all jobs** for a fresh attempt. A successful
+positive control proves only that this known advisory was visible for this
+fixture, not that any other repository or ecosystem finished processing.
+The fixture advisory must be maintained if GitHub's advisory data changes.
+No live canary, dependency database download, or candidate scan was run while
+developing these changes.
+
 For safe local checks without credentials, GitHub writes, or candidate
 execution:
 
 ```shell
-node --test src/security-test-request.test.js src/create-security-test-repository.test.js src/run-security-test-scans.test.js src/security-test-default-setup.test.js src/cleanup-security-test.test.js src/security-test-workflow.test.js
+node --test src/security-test-request.test.js src/create-security-test-repository.test.js src/run-security-test-scans.test.js src/security-test-default-setup.test.js src/cleanup-security-test.test.js src/security-test-workflow.test.js src/security-test-dependabot.test.js src/scan-security-test-lockfiles.test.js
 node .github/skills/request-process-trial/scripts/trial.js
 ```
 

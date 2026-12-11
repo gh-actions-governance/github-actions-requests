@@ -25,6 +25,7 @@ test('snapshot strips upstream automation, preserves source, and has no upstream
     git(['init', '--quiet'])
     mkdirSync(path.join(source, '.github', 'workflows'), { recursive: true })
     mkdirSync(path.join(source, '.github', 'codeql'), { recursive: true })
+    mkdirSync(path.join(source, 'src', 'fixtures', 'dependabot-canary'), { recursive: true })
     for (const [file, content] of [
       [path.join('.github', 'workflows', 'evil.yml'), 'on: push\n'],
       [path.join('.github', 'dependabot.yml'), 'version: 2\n'],
@@ -32,6 +33,9 @@ test('snapshot strips upstream automation, preserves source, and has no upstream
       ['action.yml', 'runs:\n  using: node20\n  main: index.js\n'],
       ['index.js', 'throw new Error("must never execute candidate code")\n']
     ]) writeFileSync(path.join(source, file), content)
+    for (const name of ['package.json', 'package-lock.json']) {
+      writeFileSync(path.join(source, 'src', 'fixtures', 'dependabot-canary', `${name}.fixture`), '{"lockfileVersion":3}')
+    }
     git(['add', '.'])
     git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
       '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'fixture'])
@@ -46,11 +50,18 @@ test('snapshot strips upstream automation, preserves source, and has no upstream
     })
     assert.equal(localGit(['rev-list', '--count', commit]), '1')
     assert.deepEqual(localGit(['ls-tree', '-r', '--name-only', commit]).split('\n'), [
-      'action.yml', 'index.js'
+      'action.yml', 'index.js', 'src/fixtures/dependabot-canary/package-lock.json.fixture',
+      'src/fixtures/dependabot-canary/package.json.fixture'
     ])
     assert.match(localGit(['show', `${commit}:index.js`]), /must never execute/)
     assert.equal(git(['rev-parse', 'HEAD']), sha)
     assert.match(git(['show', 'HEAD:.github/workflows/evil.yml']), /on: push/)
+    const canary = createSnapshotCommit({
+      source: 'fixture/action', sha, positiveControl: true,
+      git: (args, input) => localGit(args.map(arg => arg === 'https://github.com/fixture/action.git' ? source : arg), input)
+    })
+    assert.equal(localGit(['ls-tree', '-r', '--name-only', canary]), 'package-lock.json\npackage.json')
+    assert.equal(localGit(['rev-list', '--count', canary]), '1')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

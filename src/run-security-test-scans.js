@@ -1,8 +1,12 @@
 const { runDefaultSetup } = require('./security-test-default-setup.js')
 const { assertTestRepository, cleanupSecurityTest } = require('./cleanup-security-test.js')
+const { observeDependabot, summarizeDependabot } = require('./security-test-dependabot.js')
+const { writeFileSync } = require('node:fs')
 
 async function runSecurityTestScans({ github, owner, repo, repositoryId, languages, languageDetection, expectedSha, core,
-  scanCodeQL = runDefaultSetup, cleanup = cleanupSecurityTest }) {
+  scanCodeQL = runDefaultSetup, cleanup = cleanupSecurityTest, positiveControl = false,
+  collectDependabot = observeDependabot,
+  recordDependabot = evidence => writeFileSync('dependabot-evidence.json', JSON.stringify(evidence, null, 2)) }) {
   const target = { github, owner, repo, repositoryId }
   await assertTestRepository(target)
   let failure
@@ -40,20 +44,34 @@ async function runSecurityTestScans({ github, owner, repo, repositoryId, languag
     core.setOutput('codeql_status', 'failure')
     failure = error
   } finally {
-    // Collect observations even when CodeQL fails; alert processing has no completion proof.
-    try {
-      const result = await require('./dependabot.js')({ github, owner, repo })
-      core.setOutput('dependabot', `UNVERIFIED readiness; ${result.totalAlerts} visible open alert(s): ${JSON.stringify(result.alertCountsBySeverity)}. Empty or delayed alerts do not establish a clean scan.`)
-      core.setOutput('dependabot_evidence', JSON.stringify({ readiness: 'unverified', ...result }))
-    } catch (error) {
-      core.setOutput('dependabot', `Unavailable: ${error.message}`)
-      core.warning(`Dependabot results unavailable: ${error.message}`)
-    }
+    let cleaned = false
     try {
       await cleanup(target)
+      cleaned = true
       core.setOutput('actions_cleanup', 'disabled-and-verified')
     } catch (error) {
       core.setOutput('actions_cleanup', `FAILED: ${error.message}`)
+      failure = failure ? new AggregateError([failure, error], `${failure.message}; ${error.message}`) : error
+    }
+    // Native alerts do not require Actions. Stop managed runs before waiting for them.
+    let result
+    try {
+      result = cleaned
+        ? await collectDependabot({ ...target, expectedSha, positiveControl })
+        : { readiness: 'unverified', status: 'unavailable', snapshot_sha: expectedSha,
+          coverage: { status: 'unavailable' }, reason: 'Actions cleanup failed; observation not started' }
+    } catch (error) {
+      result = { readiness: 'unverified', status: 'unavailable', snapshot_sha: expectedSha,
+        coverage: { status: 'unavailable' }, reason: error.message }
+    }
+    recordDependabot(result)
+    const summary = summarizeDependabot(result)
+    core.setOutput('dependabot_evidence', JSON.stringify(summary))
+    core.setOutput('dependabot', `${summary.status}; UNVERIFIED readiness; ${summary.counts?.open ?? 'unknown'} visible open alert(s); graph coverage: ${summary.coverage.status}. ${summary.reason || 'No clean scan verdict.'}`)
+    if (summary.status === 'unavailable') core.warning(`Dependabot results unavailable: ${summary.reason || 'observation failed'}`)
+    if (positiveControl && (result.positive_control?.status !== 'observed'
+        || result.status !== 'findings-observed' || result.coverage.status !== 'corroborated')) {
+      const error = new Error('Dependabot positive control did not produce the expected open advisory')
       failure = failure ? new AggregateError([failure, error], `${failure.message}; ${error.message}`) : error
     }
   }

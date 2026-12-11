@@ -71,7 +71,13 @@ test('real default-setup and cleanup helpers compose on success and scan failure
       expectedSha: SHA, languages: ['javascript-typescript'],
       core: { setOutput: (name, value) => { outputs[name] = value }, warning() {} },
       scanCodeQL: args => runDefaultSetup({ ...args, sleep: async () => {} }),
-      cleanup: args => cleanupSecurityTest({ ...args, sleep: async () => {} })
+      cleanup: args => cleanupSecurityTest({ ...args, sleep: async () => {} }),
+      collectDependabot: async () => {
+        assert.equal(f.calls.at(-1)[0], 'GET /repos/{owner}/{repo}/actions/permissions')
+        return { status: 'no-findings-observed', readiness: 'unverified',
+          coverage: { status: 'partial' }, counts: { open: 0 } }
+      },
+      recordDependabot: () => {}
     })
     if (conclusion === 'success') await operation
     else await assert.rejects(operation, /concluded failure/)
