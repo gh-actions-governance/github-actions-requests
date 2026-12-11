@@ -18,6 +18,10 @@ module.exports = async ({github, owner, repo, issue_number, core}) => {
     repo: repo,
     issue_number: issue_number,
   })
+
+  if (require('./security-test-request.js').isSecurityTest(issue.data)) {
+    throw new Error('Security test issues cannot use the normal scan, Dependabot, or final-signoff fork paths. Use /test-action in the test issue.')
+  }
   
   console.log(`Issue body: [${JSON.stringify(issue.data.body)}]`)
 

@@ -1,0 +1,41 @@
+name: Repeat an action security test
+description: Request a fresh, isolated test run; never approve or promote an action
+title: "[Security test] owner/action"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a TEST, not a marketplace approval request. A maintainer can open
+        this issue or comment `/test-action` to start another attempt without
+        clearing labels, comments, findings, or existing forks.
+
+        Administrators must first configure the dedicated test organization and
+        protected `security-tests` environment described in the README.
+        Each authorized attempt creates a NEW repository; no automatic deletion
+        or production promotion occurs. CodeQL builds and Dockerfile scans may
+        execute untrusted code on disposable GitHub-hosted runners.
+  - type: dropdown
+    id: request_mode
+    attributes:
+      label: Request mode
+      options:
+        - Isolated security test (never promote)
+    validations:
+      required: true
+  - type: input
+    id: action
+    attributes:
+      label: Action to test
+      description: Public repository root action, optionally with a ref. The run resolves and records the exact commit.
+      placeholder: "uses: owner/repository@v1"
+    validations:
+      required: true
+  - type: checkboxes
+    id: acknowledge
+    attributes:
+      label: Test boundary
+      options:
+        - label: I understand that this creates a retained disposable repository, does not approve the action, and may report unavailable or incomplete scans.
+          required: true
+        - label: I have reviewed the action's license and have permission to publish a retained public source snapshot for testing.
+          required: true
