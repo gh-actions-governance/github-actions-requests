@@ -27,8 +27,9 @@ automation account are not posted again; changed results remain as history. Run
 links are ignored when comparing security-check comments, so a skipped duplicate
 keeps its earlier run link. Existing unmarked comments are not modified. The
 check is best-effort: simultaneous runs can both post before either sees the
-other's comment. The `GH_TOKEN` used for comment posting must be a user token
-that can read the authenticated user and list and create issue comments.
+other's comment. Request comments use the repository's `GITHUB_TOKEN` and are
+attributed to `github-actions[bot]`. Comments previously posted by a PAT user
+remain in history and are not deduplicated against the bot's comments.
 
 # Video explanation
 [![YouTube Link](./src/github-actions-request.png)](https://youtu.be/hYvFrlzeU8o)
@@ -44,12 +45,46 @@ Currently we run the following checks:
 - If the action uses a container, we run a [Trivy](https://github.com/aquasecurity/trivy) scan and check the alerts.
 
 # Configuration
-For configuration of the workflows in this repository, we use the following secrets:
+The scan and signoff workflows use a hybrid authentication setup. Configure
+these Actions variables and secrets in the request repository:
 
-|Name|Example value|Description|
+| Name | Type | Purpose |
 |---|---|---|
-|ACTIONS_STEP_DEBUG|true|Get additional debugging logs in Actions|
-|GH_TOKEN|ghp_*****************|GitHub Token with enough access to fork the repos into a specific org|
+| `APP_CLIENT_ID` | Variable | GitHub App client ID. |
+| `APP_PRIVATE_KEY` | Secret | Complete GitHub App private key, including PEM delimiters. |
+| `GH_TOKEN` | Secret | User PAT for creating and finding forks; it must have access to the source and destination and be allowed to fork into the destination organization. |
+| `ACTIONS_STEP_DEBUG` | Secret, optional | Enable additional Actions debug logs. |
+
+Register an app and install it in the sandbox organization configured as
+`FORK_OWNER` / `fork-owner`. Grant repository permissions: Administration
+write (enable Dependabot), Contents write and Workflows write (inject CodeQL),
+Actions write (dispatch and monitor it), Security events read (CodeQL results),
+and Dependabot alerts read. Metadata read is implicit. Each job requests only
+the permissions it needs and scopes its token to the identified fork. The
+installation must have access to that fork before the job creates its token:
+grant access to new forks automatically or arrange for an administrator to add
+them; missing access fails the job. All-repository installation access includes
+future repositories and is a significant trust decision. The app private key
+can mint tokens for every installation and permission granted to the app, even
+though these workflows narrow each token.
+
+The request repository's `GITHUB_TOKEN` handles request issues and comments;
+its commenting jobs explicitly request `issues: write`. No app installation
+in the request or hosting organization is needed for these operations. The
+hosting and sandbox forks still use `GH_TOKEN`, including fork discovery for
+Dependabot. This is intentional: GitHub's [fork API](https://docs.github.com/en/rest/repos/forks#create-a-fork)
+requires an app installed on the source account with source repository access
+and on the destination account with access to **all** repositories; arbitrary
+third-party publishers may not install it. A sandbox installation token does
+not confer access to the request or hosting organization. Do not reuse the app
+private key or installation token inside candidate workflows.
+
+Installation tokens expire after one hour. The CodeQL job is limited to 50
+minutes so an expired token cannot be mistaken for a completed scan; longer
+scans are reported as unavailable. Failed token creation or insufficient
+access also fails the relevant job rather than falling back to the PAT.
+Test the setup against a separately authorized disposable environment before
+production; the local trial does not exercise GitHub permissions or scans.
 
 # New issue setup
 Whenever a new issue is added to this repo, the `new-issue.yml` workflow is triggered. For a description of what it does, check this [blogpost](https://blogs.blackmarble.co.uk/rfennell/2021/10/15/automating-adding-issues-to-beta-github-projects-using-github-actions/).
@@ -59,4 +94,9 @@ These are the secrets that it uses:
 |---|---|---|
 |PROJECT_ACCOUNT|rajbos|Account name under which the project is linked to|
 |PROJECT_NUMBER|2|The number of the project|
-|PROJECT_TOKEN|ghp_*****************|A token with access to add issues to the project|
+|PROJECT_TOKEN|ghp_*****************|A separate user token with access to the user project|
+
+The existing project workflow targets a user-owned project using the older
+`projectNext` API and is not migrated by this change. GitHub recommends a
+user token for user projects and an app for organization projects; moving to
+an organization project requires a separate Projects API migration.

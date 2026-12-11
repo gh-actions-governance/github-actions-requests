@@ -11,6 +11,9 @@ on:
         required: true
         default: '11'
 
+permissions:
+  contents: read
+
 env: 
   fork-owner: rajbos-actions-test # where the forks are place
     
@@ -70,30 +73,55 @@ jobs:
   # find the results from security vulnerabilities in Dependabot 
   dependabot-results:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     needs: find-action-name
     steps:
     - uses: actions/checkout@v2
     - uses: actions/github-script@v5
+      name: Find existing fork
+      id: fork
+      with:
+        github-token: ${{ secrets.GH_TOKEN }}
+        script: |
+          const { findExistingFork } = require('./src/fork-action.js')
+          const fork = await findExistingFork({
+            github,
+            sourceOwner: process.env.SOURCE_OWNER,
+            sourceRepo: process.env.SOURCE_REPO,
+            destinationOwner: process.env.FORK_OWNER,
+            forkName: process.env.FORK_NAME
+          })
+          if (!fork) {
+            throw new Error(`No fork of ${process.env.SOURCE_OWNER}/${process.env.SOURCE_REPO} exists in ${process.env.FORK_OWNER}`)
+          }
+          core.setOutput('repo_name', fork.name)
+      env:
+        FORK_OWNER: ${{ env.fork-owner }}
+        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
+        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
+        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+    - name: Create sandbox token
+      id: sandbox-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ vars.APP_CLIENT_ID }}
+        private-key: ${{ secrets.APP_PRIVATE_KEY }}
+        owner: ${{ env.fork-owner }}
+        repositories: ${{ steps.fork.outputs.repo_name }}
+        permission-administration: read
+        permission-vulnerability-alerts: read
+    - uses: actions/github-script@v5
       name: Get resuls from Dependabot scan
       id: get-codeql-results
       with:      
-        github-token: ${{ secrets.GH_TOKEN }}
+        github-token: ${{ steps.sandbox-token.outputs.token }}
         # todo: wait for the actual scans to have been completed
         script: |
            const script = require('./src/dependabot.js')
-           const { findExistingFork } = require('./src/fork-action.js')
            const forkOwner = process.env.FORK_OWNER
-           const existingFork = await findExistingFork({
-             github,
-             sourceOwner: process.env.SOURCE_OWNER,
-             sourceRepo: process.env.SOURCE_REPO,
-             destinationOwner: forkOwner,
-             forkName: process.env.FORK_NAME
-           })
-           if (!existingFork) {
-             throw new Error(`No fork of ${process.env.SOURCE_OWNER}/${process.env.SOURCE_REPO} exists in ${forkOwner}`)
-           }
-           const forkRepo = existingFork.name
+           const forkRepo = process.env.FORK_REPO
 
            // check if  dependabot security updates are enabled for the repo
            const enabledResult = await github.request('GET /repos/{owner}/{repo}/vulnerability-alerts', {
@@ -135,28 +163,25 @@ jobs:
              ``,
              `Use this [link](https://github.com/${forkOwner}/${forkRepo}/security/dependabot) to verify the alerts.`
            ]
-           const issue_number = process.env.REQUEST_ISSUE
-           console.log(`Commenting the information on issue with number: ${issue_number}`)
-           console.log(`Body: [${body}]`)
-
-           // comment in the right repository
-           const requestOwner = process.env.REQUEST_OWNER
-           const requestRepo = process.env.REQUEST_REPO
-           console.log(`Posting the findings back into this repo: ${requestOwner}/${requestRepo} on issue ${issue_number}`)
-
-           await require('./src/post-stage-comment.js')({
-              github,
-              owner: requestOwner,
-              repo: requestRepo,
-              issue_number,
-              stage: 'dependabot-results',
-              body: body.join('\n')
-           })
+           core.setOutput('body', body.join('\n'))
       env:
         FORK_OWNER: ${{ env.fork-owner }}
-        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
-        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
-        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+        FORK_REPO: ${{ steps.fork.outputs.repo_name }}
+    - uses: actions/github-script@v5
+      name: Report Dependabot results
+      with:
+        script: |
+          await require('./src/post-stage-comment.js')({
+            github,
+            owner: process.env.REQUEST_OWNER,
+            repo: process.env.REQUEST_REPO,
+            issue_number: process.env.REQUEST_ISSUE,
+            stage: 'dependabot-results',
+            body: process.env.RESULT_BODY,
+            author: 'github-actions[bot]'
+          })
+      env:
+        RESULT_BODY: ${{ steps.get-codeql-results.outputs.body }}
         REQUEST_OWNER: ${{ needs.find-action-name.outputs.request_owner }}
         REQUEST_REPO: ${{ needs.find-action-name.outputs.request_repo }}
         REQUEST_ISSUE: ${{ needs.find-action-name.outputs.request_issue }}

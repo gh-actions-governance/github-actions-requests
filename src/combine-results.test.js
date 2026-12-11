@@ -40,6 +40,17 @@ test('suppresses unchanged results across runs but reports changed outcomes', as
   assert.equal(mock.comments.length, 2)
 })
 
+test('uses the supplied bot identity instead of looking up a user for request comments', async () => {
+  const mock = createGitHubMock()
+  mock.github.rest.users.getAuthenticated = async () => { throw new Error('user endpoint unavailable') }
+  await combineResults({
+    github: mock.github, owner: 'request-owner', repo: 'request-repo', issue_number: 1,
+    commentAuthor: 'github-actions[bot]', codeqlJobStatus: 'failure',
+    securityScanStatus: 'failure', fs: { existsSync: () => false }
+  })
+  assert.match(mock.getComment().body, /CodeQL results\|Unavailable/)
+})
+
 test('reports Linguist detections separately from selected and run CodeQL results', async () => {
   const mock = createGitHubMock()
   await combineResults({
