@@ -34,16 +34,20 @@ fi
 if [ $ACTION_USES_DOCKER == true ]; then
     echo "| Uses Docker container | ℹ️ |" >> result.md
 
-    if [ $HAS_LOW_MEDIUM_ISSUES == true ]; then
-        echo "| $LOW_MEDIUM_ISSUES Low or medium issues found | ⚠️ |" >> result.md
+    if [ "$HAS_LOW_MEDIUM_ISSUES" == true ]; then
+        echo "| $LOW_MEDIUM_ISSUES LOW or MEDIUM Trivy vulnerability or secret findings | ⚠️ |" >> result.md
+    elif [ "$HAS_LOW_MEDIUM_ISSUES" == false ]; then
+        echo "| No LOW or MEDIUM Trivy vulnerability or secret findings | ✅ |" >> result.md
     else
-        echo "| No Low or Medium issues found | ✅ |" >> result.md
+        echo "| LOW or MEDIUM Trivy findings unavailable | ⚠️ |" >> result.md
     fi
 
-    if [ $HAS_HIGH_CRITICAL_ISSUES == true ]; then
-        echo "| $HIGH_CRITICAL_ISSUES High or critical issues found | ⛔️ |" >> result.md
+    if [ "$HAS_HIGH_CRITICAL_ISSUES" == true ]; then
+        echo "| $HIGH_CRITICAL_ISSUES HIGH or CRITICAL Trivy vulnerability or secret findings | ⛔️ |" >> result.md
+    elif [ "$HAS_HIGH_CRITICAL_ISSUES" == false ]; then
+        echo "| No HIGH or CRITICAL Trivy vulnerability or secret findings | ✅ |" >> result.md
     else
-        echo "| No High or Critical issues found | ✅ |" >> result.md
+        echo "| HIGH or CRITICAL Trivy findings unavailable | ⚠️ |" >> result.md
     fi
 fi
 

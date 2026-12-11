@@ -3,7 +3,11 @@ name: Final signoff
 on:
   issues:
     types: [labeled]
-        
+
+permissions:
+  contents: read
+  issues: write
+
 env: 
   fork-destination: rajbos-actions # where to place the forks
     
@@ -23,7 +27,6 @@ jobs:
     - uses: actions/github-script@v5  
       name: Check input variables have values     
       with: 
-        github-token: ${{ secrets.GH_TOKEN }}
         script: |          
           const required = ['SOURCE_OWNER', 'SOURCE_REPO', 'FORK_NAME', 'DESTINATION_ORG']
           const missing = required.filter(name => !process.env[name])
@@ -66,7 +69,6 @@ jobs:
     - uses: actions/github-script@v5  
       name: Report back to user
       with: 
-        github-token: ${{ secrets.GH_TOKEN }}
         script: |
           const destinationOrg = process.env.DESTINATION_ORG
           const forkName = process.env.FORK_NAME
@@ -84,7 +86,7 @@ jobs:
             owner: process.env.REQUEST_OWNER,
             repo: process.env.REQUEST_REPO,
             issue_number: process.env.REQUEST_ISSUE,
-            stage: 'final-signoff', body: commentBody.join('\n')
+            stage: 'final-signoff', body: commentBody.join('\n'), author: 'github-actions[bot]'
           })
 
           // todo?: close the issue, maybe the users need to do that themselves?

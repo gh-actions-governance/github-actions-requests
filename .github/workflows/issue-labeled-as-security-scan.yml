@@ -10,6 +10,9 @@ on:
         description: 'Issue number to work with'
         required: true
         default: '11'
+
+permissions:
+  contents: read
     
 env:
   FORK_OWNER: rajbos-actions-test # where to place the forks
@@ -18,10 +21,10 @@ jobs:
 
   find-action-name:
     runs-on: ubuntu-latest
-    if: github.event.label.name == 'security-check' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       issues: write
+    if: github.event.label.name == 'security-check' || github.event_name == 'workflow_dispatch'
 
     outputs:
       action: ${{ steps.get-action.outputs.action }}
@@ -172,9 +175,18 @@ jobs:
       - fork-action-test
       - find-action-name
     steps:
+      - name: Create sandbox token
+        id: sandbox-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ env.FORK_OWNER }}
+          repositories: ${{ needs.fork-action-test.outputs.repo_name }}
+          permission-administration: write
       - uses: actions/github-script@v5       
         with: 
-          github-token: ${{ secrets.GH_TOKEN }}
+          github-token: ${{ steps.sandbox-token.outputs.token }}
           script: |
             
             // note: owner is now the organization the FORK lives in:
@@ -252,6 +264,7 @@ jobs:
   # add a CodeQL scan on the forked repo
   codeql:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     needs: 
       - fork-action-test
       - find-action-name
@@ -267,12 +280,24 @@ jobs:
     steps:
     # todo: what if the action.yml indicates it runs in a docker image? Then we have not neccesarily a way to run CodeQL on actual CODE
     - uses: actions/checkout@v2
+    - name: Create sandbox token
+      id: sandbox-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ vars.APP_CLIENT_ID }}
+        private-key: ${{ secrets.APP_PRIVATE_KEY }}
+        owner: ${{ env.FORK_OWNER }}
+        repositories: ${{ needs.fork-action-test.outputs.repo_name }}
+        permission-actions: write
+        permission-contents: write
+        permission-workflows: write
+        permission-security-events: read
     - uses: actions/github-script@v5
       name: Inject CodeQL workflow into new forked repository
       # todo: clear all other workflows first, to prevent them from running
       id: CodeQL-inject      
       with:      
-        github-token: ${{ secrets.GH_TOKEN }}  
+        github-token: ${{ steps.sandbox-token.outputs.token }}
         script: |
            core.setOutput('codeql_scan_status', 'failure')
            core.setOutput('codeql_run_id', '')
@@ -321,7 +346,7 @@ jobs:
       name: Get resuls from CodeQL scan
       id: get-codeql-results
       with:
-        github-token: ${{ secrets.GH_TOKEN }}
+        github-token: ${{ steps.sandbox-token.outputs.token }}
         script: |
            const script = require('./src/get-codeql-results.js')
                   
@@ -343,6 +368,9 @@ jobs:
       - check-action-security-setup
       - get-languages-from-action
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     if: always() && needs.find-action-name.result == 'success'
     steps:
       - uses: actions/checkout@v2      
@@ -376,7 +404,6 @@ jobs:
           REQUEST_REPO: ${{ needs.find-action-name.outputs.request_repo }}
           REQUEST_ISSUE: ${{ needs.find-action-name.outputs.request_issue }}
         with:
-          github-token: ${{ secrets.GH_TOKEN }}
           script: |
             const fs = require('fs');
             const codeqlResult = process.env.CODEQL_RESULT ? JSON.parse(process.env.CODEQL_RESULT) : null
@@ -404,5 +431,6 @@ jobs:
               codeqlError: process.env.CODEQL_ERROR,
               securityScanStatus: process.env.SECURITY_SCAN_STATUS,
               securityScanResult: securityFile,
+              commentAuthor: 'github-actions[bot]',
               fs
             })

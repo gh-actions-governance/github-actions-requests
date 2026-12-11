@@ -1,0 +1,76 @@
+lockfile_version: '4'
+apm_version: 0.39.2
+manifest_targets:
+- copilot
+dependencies:
+- repo_url: devops-actions/alternative-github-actions-marketplace
+  name: github-action-security-review
+  host: github.com
+  resolved_commit: 063f116ce826362d1bd39c2a4277b9c54b7da3ef
+  resolved_ref: 063f116ce826362d1bd39c2a4277b9c54b7da3ef
+  version: unknown
+  virtual_path: .github/skills/github-action-security-review
+  is_virtual: true
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/github-action-security-review
+  - .agents/skills/github-action-security-review/LICENSE
+  - .agents/skills/github-action-security-review/SKILL.md
+  - .agents/skills/github-action-security-review/references/report.md
+  - .agents/skills/github-action-security-review/references/sources.md
+  deployed_file_hashes:
+    .agents/skills/github-action-security-review/LICENSE: sha256:a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499
+    .agents/skills/github-action-security-review/SKILL.md: sha256:62b1a3a5c1793b32c618a227fc1e247ddd7022ef5507cd4a3f1223ce3a65da9f
+    .agents/skills/github-action-security-review/references/report.md: sha256:33a000f9f4b3a4be58143ce530db42d6921a2ab94e886c906aa6eb8b2725497d
+    .agents/skills/github-action-security-review/references/sources.md: sha256:31b0fa3cf46cc9c5ee587b5deb0600229d8aad086801eb55b9fe25eef5577fc9
+  content_hash: sha256:ad679ee15efb5e6eb84c9c50464c68d3da39cfe135fa2903d4207e61cebbe380
+  carried_licenses:
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499
+deployments:
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/github-action-security-review
+  runtime: null
+  scope: project
+  owners:
+  - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  active_owner: devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  content_hash: null
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/github-action-security-review/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  active_owner: devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  content_hash: sha256:a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/github-action-security-review/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  active_owner: devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  content_hash: sha256:62b1a3a5c1793b32c618a227fc1e247ddd7022ef5507cd4a3f1223ce3a65da9f
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/github-action-security-review/references/report.md
+  runtime: null
+  scope: project
+  owners:
+  - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  active_owner: devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  content_hash: sha256:33a000f9f4b3a4be58143ce530db42d6921a2ab94e886c906aa6eb8b2725497d
+- kind: project-relative
+  target: copilot
+  value: .agents/skills/github-action-security-review/references/sources.md
+  runtime: null
+  scope: project
+  owners:
+  - devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  active_owner: devops-actions/alternative-github-actions-marketplace/.github/skills/github-action-security-review
+  content_hash: sha256:31b0fa3cf46cc9c5ee587b5deb0600229d8aad086801eb55b9fe25eef5577fc9
