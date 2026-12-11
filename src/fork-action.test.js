@@ -12,17 +12,19 @@ const expectedFullName = `${destinationOwner}/${forkName}`
 
 function makeFork(name, fullName = `${destinationOwner}/${name}`) {
   return {
+    id: 123,
     name,
     full_name: fullName,
     html_url: `https://github.com/${fullName}`,
     fork: true,
     owner: { login: destinationOwner },
-    parent: { full_name: sourceFullName }
+    parent: { full_name: sourceFullName },
+    default_branch: 'main'
   }
 }
 
-function makeGithub({ repositories = {}, forks = [], createdFork } = {}) {
-  const calls = { get: [], listForks: [], createFork: [] }
+function makeGithub({ repositories = {}, forks = [], createdFork, getBranch } = {}) {
+  const calls = { get: [], listForks: [], createFork: [], getBranch: [] }
   const github = {
     rest: {
       repos: {
@@ -40,7 +42,13 @@ function makeGithub({ repositories = {}, forks = [], createdFork } = {}) {
         },
         async createFork(request) {
           calls.createFork.push(request)
+          if (createdFork) repositories[createdFork.full_name] = createdFork
           return { status: 202, data: createdFork }
+        },
+        async getBranch(request) {
+          calls.getBranch.push(request)
+          if (getBranch) return getBranch(request)
+          return { data: { commit: { sha: 'abc' } } }
         }
       }
     },
@@ -169,7 +177,7 @@ test('rejects an API response that silently changes the requested name', async (
   assert.equal(calls.createFork.length, 1)
 })
 
-test('rejects names beyond GitHub repository-name limits before API calls', async () => {
+test('rejects overlong new fork names without creating a repository', async () => {
   const { github, calls } = makeGithub()
 
   await assert.rejects(
@@ -179,6 +187,121 @@ test('rejects names beyond GitHub repository-name limits before API calls', asyn
       forkName: 'a'.repeat(101)
     }),
     /100-character repository-name limit/
+  )
+  assert.equal(calls.get.length, 0)
+  assert.equal(calls.createFork.length, 0)
+})
+
+test('reuses a legacy fork even when the new generated name is too long', async () => {
+  const legacyFork = makeFork('action')
+  const { github, calls } = makeGithub({
+    repositories: { [legacyFork.full_name]: legacyFork },
+    forks: [legacyFork]
+  })
+
+  const result = await ensureFork({ github, ...forkOptions, forkName: 'a'.repeat(101) })
+
+  assert.equal(result.full_name, legacyFork.full_name)
+  assert.equal(calls.createFork.length, 0)
+})
+
+test('waits for repository metadata and default branch after an accepted request', async () => {
+  const { github, calls } = makeGithub({ createdFork: makeFork(forkName) })
+  const get = github.rest.repos.get
+  let checks = 0
+  github.rest.repos.get = async request => {
+    if (calls.createFork.length > 0 && checks++ === 0) {
+      throw Object.assign(new Error('Not Found'), { status: 404 })
+    }
+    return get(request)
+  }
+  let branchChecks = 0
+  github.rest.repos.getBranch = async () => {
+    if (branchChecks++ === 0) throw Object.assign(new Error('Not ready'), { status: 409 })
+    return { data: { commit: { sha: 'abc' } } }
+  }
+  const waits = []
+
+  const result = await ensureFork({ github, ...forkOptions, sleep: async ms => waits.push(ms) })
+
+  assert.equal(result.full_name, expectedFullName)
+  assert.deepEqual(waits, [10000, 10000])
+  assert.equal(calls.createFork.length, 1)
+})
+
+test('times out rather than reporting success when git objects never become ready', async () => {
+  const { github, calls } = makeGithub({
+    createdFork: makeFork(forkName),
+    getBranch: async () => { throw Object.assign(new Error('Not ready'), { status: 404 }) }
+  })
+  const waits = []
+
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, sleep: async ms => waits.push(ms) }),
+    /not ready after five minutes/
+  )
+  assert.equal(waits.length, 30)
+  assert.equal(calls.createFork.length, 1)
+})
+
+test('fails immediately on readiness authorization errors', async () => {
+  const { github } = makeGithub({
+    createdFork: makeFork(forkName),
+    getBranch: async () => { throw Object.assign(new Error('Forbidden'), { status: 403 }) }
+  })
+  let sleeps = 0
+
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, sleep: async () => { sleeps++ } }),
+    /Forbidden/
+  )
+  assert.equal(sleeps, 0)
+})
+
+test('rejects a fork whose parent or identity changes while waiting', async () => {
+  const fork = makeFork(forkName)
+  const { github, calls } = makeGithub({ createdFork: fork })
+  const get = github.rest.repos.get
+  github.rest.repos.get = async request => {
+    const response = await get(request)
+    if (calls.createFork.length) response.data = { ...response.data, id: 999 }
+    return response
+  }
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, sleep: async () => {} }),
+    /changed identity/
+  )
+})
+
+test('rejects a fork with an unrelated parent after creation', async () => {
+  const { github, calls } = makeGithub({ createdFork: makeFork(forkName) })
+  const get = github.rest.repos.get
+  github.rest.repos.get = async request => {
+    const response = await get(request)
+    if (calls.createFork.length) {
+      response.data = { ...response.data, parent: { full_name: 'other/action' } }
+    }
+    return response
+  }
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, sleep: async () => {} }),
+    /not a GitHub fork of/
+  )
+})
+
+test('rejects an accepted fork response without an identity', async () => {
+  const { github } = makeGithub({ createdFork: { ...makeFork(forkName), id: undefined } })
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, sleep: async () => {} }),
+    /valid repository identity/
+  )
+})
+
+test('rejects incomplete source or destination before making GitHub calls', async () => {
+  const { github, calls } = makeGithub()
+  await assert.rejects(
+    ensureFork({ github, ...forkOptions, destinationOwner: '' }),
+    /Missing required fork input: destinationOwner/
   )
   assert.equal(calls.get.length, 0)
   assert.equal(calls.createFork.length, 0)

@@ -17,7 +17,9 @@ is reused under its current name and is not renamed. If the destination name
 belongs to an unrelated repository, or multiple forks of the same upstream
 exist in the destination organization, the workflow stops rather than creating
 or selecting an ambiguous repository. A generated name over GitHub's
-100-character repository-name limit is also rejected.
+100-character repository-name limit cannot be used for a new fork, but an
+existing fork can still be reused. Fork creation is asynchronous: the workflow
+waits up to five minutes for the fork's default branch before continuing.
 
 Automated comments are tracked separately for request detection, security results,
 Dependabot results, and final signoff. Consecutive identical results from the same
