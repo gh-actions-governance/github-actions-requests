@@ -10,9 +10,15 @@
 # supported CodeQL languages.
 #
 name: "CodeQL"
+run-name: CodeQL scan request ${{ inputs.request_id }}
 
-on:  
+on:
   workflow_dispatch:
+    inputs:
+      request_id:
+        description: ID of the request workflow run that dispatched this scan
+        required: true
+        type: string
 
 jobs:
   analyze:
@@ -65,3 +71,5 @@ jobs:
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v2.3.3
+      with:
+        category: "codeql-request-${{ inputs.request_id }}-attempt-${{ github.run_attempt }}-${{ matrix.language }}"
