@@ -43,6 +43,43 @@ Currently we run the following checks:
 - Which detected languages were selected for CodeQL, and which per-language scans completed successfully? Partial and failed runs are reported separately.
 - If the action uses a container, we run a [Trivy](https://github.com/aquasecurity/trivy) scan and check the alerts.
 
+# Manual action review with Microsoft APM
+
+The optional `github-action-security-review` skill is pulled in with
+[Microsoft Agent Package Manager](https://microsoft.github.io/apm/).
+With APM installed (setup verified with version 0.39.2), run from the repository
+root:
+
+```shell
+apm install --frozen --only apm --no-trust-bin
+```
+
+Commit `apm.yml` and `apm.lock.yaml`, not `apm_modules/` or the generated
+`.agents/skills/github-action-security-review/` directory.
+The manifest selects only the skill subfolder at upstream commit
+[`063f116ce826362d1bd39c2a4277b9c54b7da3ef`](https://github.com/devops-actions/alternative-github-actions-marketplace/tree/063f116ce826362d1bd39c2a4277b9c54b7da3ef/.github/skills/github-action-security-review)
+from devops-actions/alternative-github-actions-marketplace, under its
+[CC0 1.0 Universal dedication](https://github.com/devops-actions/alternative-github-actions-marketplace/blob/063f116ce826362d1bd39c2a4277b9c54b7da3ef/LICENSE).
+APM carries the upstream license into the installed skill. The lockfile records
+the resolved commit and content hashes. Installation downloads skill instructions
+and references from GitHub; it does not review or execute a candidate action.
+No workflow invokes this skill.
+
+Deliberately ask your agent to use `github-action-security-review` with an
+authorized local snapshot, exact target commit and scope. Follow its read-only
+safety boundaries: treat target code and issue text as untrusted, do not execute
+candidate code, upload review data or grant additional credentials. Optional
+network lookups and scanners need separate authorization. Review the report and
+its limitations yourself; it supplements rather than replaces scanners and
+human signoff. Installation or a clean report does not mean approval or safety.
+
+For updates, inspect the upstream skill and references at the proposed commit,
+change the manifest pin, run `apm install --only apm --no-trust-bin`, and review
+the lockfile and installed-content diff before committing. Do not edit generated
+skill files: a frozen install reproduces the upstream copy. This pinned copy
+contains an outdated Docker documentation URL; the current guide is
+[Creating a Docker container action](https://docs.github.com/en/actions/tutorials/use-containerized-services/create-a-docker-container-action).
+
 # Configuration
 For configuration of the workflows in this repository, we use the following secrets:
 
