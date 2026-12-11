@@ -42,20 +42,39 @@ test('Dependabot sandbox script returns results without posting, and propagates 
   const outputs = {}
   const core = { setOutput: (name, value) => { outputs[name] = value } }
   const process = { env: { FORK_OWNER: 'sandbox', FORK_REPO: 'fork' } }
+  let collections = 0
   const requireMock = name => {
+    if (name === './src/load-dependabot-alerts.js') return require('./load-dependabot-alerts.js')
+    if (name === './src/dependabot-report.js') return require('./dependabot-report.js')
     assert.equal(name, './src/dependabot.js')
     return async args => {
       assert.equal(args.owner, 'sandbox')
       assert.equal(args.repo, 'fork')
-      return { high: 2, moderate: 1 }
+      collections++
+      return {
+        totalAlerts: 3,
+        alertCountsBySeverity: { critical: 0, high: 2, moderate: 1, low: 0, unknown: 0 }
+      }
     }
   }
-  const github = { request: async () => ({ status: 204 }) }
+  const github = { request: async (route, args) => {
+    assert.equal(route, 'GET /repos/{owner}/{repo}/vulnerability-alerts')
+    assert.deepEqual(args, { owner: 'sandbox', repo: 'fork' })
+    return { status: 204 }
+  } }
   await run(github, core, requireMock, process)
-  assert.match(outputs.body, /Found 3 Dependabot security vulnerabilities/)
+  assert.equal(collections, 1)
+  assert.match(outputs.body, /Found 3 open Dependabot alerts/)
   assert.match(outputs.body, /sandbox\/fork\/security\/dependabot/)
+  delete outputs.body
+  github.request = async () => { throw Object.assign(new Error('not found'), { status: 404 }) }
+  await run(github, core, requireMock, process)
+  assert.match(outputs.body, /results are unavailable/)
+  assert.match(outputs.body, /No alert count is available/)
+  assert.equal(collections, 1)
   delete outputs.body
   github.request = async () => { throw new Error('installation access denied') }
   await assert.rejects(run(github, core, requireMock, process), /installation access denied/)
   assert.equal(outputs.body, undefined)
+  assert.equal(collections, 1)
 })
