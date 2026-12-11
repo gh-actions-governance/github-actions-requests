@@ -23,13 +23,21 @@ function gitRunner(directory, extraEnv = {}) {
   }).trim()
 }
 
-function createSnapshotCommit({ git, source, sha }) {
+function createSnapshotCommit({ git, source, sha, positiveControl = false }) {
   if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(source)
       || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid public source identity')
   git(['init', '--bare', '--quiet'])
   git(['fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', `https://github.com/${source}.git`, sha])
   if (git(['rev-parse', 'FETCH_HEAD']) !== sha) throw new Error('Fetched source revision did not match the request')
-  git(['read-tree', sha])
+  if (positiveControl) {
+    git(['read-tree', '--empty'])
+    for (const file of ['package.json', 'package-lock.json']) {
+      const blob = git(['rev-parse', `${sha}:src/fixtures/dependabot-canary/${file}.fixture`])
+      git(['update-index', '--add', '--cacheinfo', `100644,${blob},${file}`])
+    }
+  } else {
+    git(['read-tree', sha])
+  }
   // Never publish upstream workflows, scheduled updates, or auto-loaded CodeQL configuration.
   git(['rm', '-r', '--cached', '--ignore-unmatch', '--', ...EXCLUDED_PATHS])
   const tree = git(['write-tree'])
@@ -38,7 +46,8 @@ function createSnapshotCommit({ git, source, sha }) {
     'commit-tree', tree, '-m', `Isolated security test of ${source}@${sha}`])
 }
 
-async function createSecurityTestRepository({ github, core, owner, repo, source, sha, languages, token, gitFactory = gitRunner }) {
+async function createSecurityTestRepository({ github, core, owner, repo, source, sha, languages, token,
+  positiveControl = false, gitFactory = gitRunner }) {
   if (!/^security-test-[1-9]\d*-[1-9]\d*-[1-9]\d*$/.test(repo)
       || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(owner || '')) {
     throw new Error('Invalid isolated test repository identity')
@@ -47,7 +56,7 @@ async function createSecurityTestRepository({ github, core, owner, repo, source,
   const directory = mkdtempSync(path.join(tmpdir(), 'action-security-snapshot-'))
   try {
     const git = gitFactory(directory)
-    const commit = createSnapshotCommit({ git, source, sha })
+    const commit = createSnapshotCommit({ git, source, sha, positiveControl })
     const { data: created, status } = await github.rest.repos.createInOrg({
       org: owner, name: repo, private: false, auto_init: false,
       description: `Disposable security test of ${source}@${sha}; NOT approved`,

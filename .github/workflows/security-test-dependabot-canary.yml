@@ -1,0 +1,132 @@
+name: Check isolated Dependabot positive control
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TEST_OWNER: ${{ vars.SECURITY_TEST_OWNER }}
+jobs:
+  create:
+    if: vars.SECURITY_TESTS_ENABLED == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: security-tests
+    outputs:
+      repository: ${{ steps.create.outputs.repository }}
+      repository_id: ${{ steps.create.outputs.repository_id }}
+      snapshot_sha: ${{ steps.create.outputs.snapshot_sha }}
+      correlation: ${{ steps.identity.outputs.correlation }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: identity
+        env:
+          CORRELATION: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: printf 'correlation=%s\n' "$CORRELATION" >> "$GITHUB_OUTPUT"
+      - name: Publish only the inert fixture to a fresh repository with Actions off
+        uses: actions/github-script@v7
+        id: create
+        with:
+          github-token: ${{ secrets.SECURITY_TEST_REPO_TOKEN }}
+          script: |
+            await require('./src/create-security-test-repository.js').createSecurityTestRepository({
+              github, core, owner: process.env.TEST_OWNER,
+              repo: `security-test-1-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`,
+              source: `${context.repo.owner}/${context.repo.repo}`, sha: context.sha,
+              languages: {}, positiveControl: true,
+              token: core.getInput('github-token', {required: true})
+            })
+
+  observe:
+    needs: create
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: security-tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject stale partial reruns before creating credentials
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.create.outputs.repository }}
+          CORRELATION: ${{ needs.create.outputs.correlation }}
+        with:
+          script: |
+            require('./src/security-test-request.js').assertFreshAttempt(
+              process.env.REPOSITORY, process.env.CORRELATION,
+              context.runId, process.env.GITHUB_RUN_ATTEMPT
+            )
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          client-id: ${{ vars.SECURITY_TEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SECURITY_TEST_APP_PRIVATE_KEY }}
+          owner: ${{ env.TEST_OWNER }}
+          repositories: ${{ needs.create.outputs.repository }}
+          permission-administration: write
+          permission-actions: write
+          permission-contents: read
+          permission-vulnerability-alerts: read
+      - name: Require the expected advisory and corroborated fixture dependencies
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.create.outputs.repository }}
+          REPOSITORY_ID: ${{ needs.create.outputs.repository_id }}
+          SNAPSHOT_SHA: ${{ needs.create.outputs.snapshot_sha }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            await require('./src/run-security-test-scans.js')({
+              github, core, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+              repositoryId: Number(process.env.REPOSITORY_ID), expectedSha: process.env.SNAPSHOT_SHA,
+              languages: [], positiveControl: true
+            })
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependabot-positive-control-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dependabot-evidence.json
+          if-no-files-found: warn
+
+  cleanup:
+    needs: [create, observe]
+    if: always() && needs.create.outputs.repository != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: security-tests-cleanup
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject stale partial reruns before cleanup credentials
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.create.outputs.repository }}
+          CORRELATION: ${{ needs.create.outputs.correlation }}
+        with:
+          script: |
+            require('./src/security-test-request.js').assertFreshAttempt(
+              process.env.REPOSITORY, process.env.CORRELATION,
+              context.runId, process.env.GITHUB_RUN_ATTEMPT
+            )
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          client-id: ${{ vars.SECURITY_TEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SECURITY_TEST_APP_PRIVATE_KEY }}
+          owner: ${{ env.TEST_OWNER }}
+          repositories: ${{ needs.create.outputs.repository }}
+          permission-administration: write
+          permission-actions: write
+      - uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.create.outputs.repository }}
+          REPOSITORY_ID: ${{ needs.create.outputs.repository_id }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            await require('./src/cleanup-security-test.js').cleanupSecurityTest({
+              github, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+              repositoryId: Number(process.env.REPOSITORY_ID)
+            })

@@ -150,7 +150,7 @@ jobs:
     needs: [prepare, snapshot]
     runs-on: ubuntu-latest
     environment: security-tests
-    timeout-minutes: 40
+    timeout-minutes: 45
     outputs:
       codeql: ${{ steps.scan.outputs.codeql }}
       codeql_url: ${{ steps.scan.outputs.codeql_url }}
@@ -211,6 +211,12 @@ jobs:
               core.setOutput('error', error.message)
               core.setFailed(error.message)
             }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependabot-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dependabot-evidence.json
+          if-no-files-found: warn
 
   cleanup:
     needs: [prepare, snapshot, scan]
@@ -226,6 +232,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Reject stale partial reruns before cleanup credentials
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.snapshot.outputs.repository }}
+          CORRELATION: ${{ needs.prepare.outputs.correlation }}
+        with:
+          script: |
+            require('./src/security-test-request.js').assertFreshAttempt(
+              process.env.REPOSITORY, process.env.CORRELATION,
+              context.runId, process.env.GITHUB_RUN_ATTEMPT
+            )
       - name: Create cleanup-only scoped token
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -258,7 +275,7 @@ jobs:
             }
 
   report:
-    needs: [prepare, inspect, snapshot, scan, cleanup]
+    needs: [prepare, inspect, snapshot, scan, cleanup, dependencies]
     if: always() && needs.prepare.outputs.issue != ''
     runs-on: ubuntu-latest
     permissions:
@@ -295,6 +312,11 @@ jobs:
                 error: scan.error || null,
                 result: scan.codeql_evidence ? JSON.parse(scan.codeql_evidence) : null },
               dependabot: scan.dependabot_evidence ? JSON.parse(scan.dependabot_evidence) : { readiness: 'unavailable' },
+              dependency_scan: {
+                job_status: jobs.dependencies?.result || 'unavailable',
+                result: jobs.dependencies?.outputs.summary ? JSON.parse(jobs.dependencies.outputs.summary) : null,
+                details: 'See the dependency-scan artifact for original-source SHA, raw report and coverage'
+              },
               actions_cleanup: {
                 status: !snapshot.repository ? 'not applicable: no test repository created'
                   : jobs.cleanup.result === 'success' && cleanup.actions_cleanup === 'disabled-and-verified'
@@ -319,6 +341,7 @@ jobs:
               `CodeQL: ${scan.codeql || 'Unavailable; scan did not produce results'}`,
               `CodeQL default-setup languages selected: ${snapshot.languages || 'unavailable'}. Other detected source languages are not covered by this CodeQL test.`,
               `Dependabot: ${scan.dependabot || 'Unavailable; alert collection did not complete'}`,
+              `Independent lockfile scan: ${evidence.dependency_scan.result?.status || 'unavailable'}; see the dependency-scan artifact. This covers the original source SHA, not the synthetic snapshot commit.`,
               `Actions cleanup: ${evidence.actions_cleanup.status}. Cleanup job: ${jobs.cleanup.result}.`,
               `Dependency graph/advisory processing has no completion proof here; this is NOT a clean Dependabot verdict.`,
               `No repositories, labels, old issues, or findings were reset or deleted. Test repositories are retained for deliberate administrator cleanup.`,
@@ -336,3 +359,38 @@ jobs:
         with:
           name: security-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: security-test-evidence.json
+
+  dependencies:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: security-tests-execution
+    permissions:
+      contents: read
+    outputs:
+      summary: ${{ steps.scan.outputs.summary }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.prepare.outputs.source }}
+          ref: ${{ needs.prepare.outputs.sha }}
+          path: candidate-lockfiles
+          persist-credentials: false
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+          cache: false
+      - name: Scan tracked lockfile data without installing dependencies or running scripts
+        id: scan
+        env:
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: node src/scan-security-test-lockfiles.js candidate-lockfiles
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-scan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dependency-scan.json
+          if-no-files-found: warn

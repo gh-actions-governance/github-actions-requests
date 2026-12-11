@@ -39,11 +39,30 @@ test('candidate execution is separate from App/PAT control jobs and inherited wo
 
 test('all embedded control scripts compile without interpolating issue data into code', () => {
   const credentialWorkflow = readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'security-test-credentials.yml'), 'utf8')
-  const embedded = scripts(workflow + '\n' + credentialWorkflow)
-  assert.equal(embedded.length, 8)
+  const canaryWorkflow = readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'security-test-dependabot-canary.yml'), 'utf8')
+  const embedded = scripts(workflow + '\n' + credentialWorkflow + '\n' + canaryWorkflow)
+  assert.equal(embedded.length, 14)
   for (const script of embedded) {
     assert.doesNotMatch(script, /\$\{\{\s*github\.event/)
     assert.doesNotThrow(() => new AsyncFunction('github', 'core', 'context', 'process', 'require', script))
+  }
+})
+
+test('independent lockfile scan has no App secrets and cannot run candidate package scripts', () => {
+  const dependencyJob = workflow.slice(workflow.indexOf('\n  dependencies:'))
+  assert.match(dependencyJob, /environment: security-tests-execution/)
+  assert.doesNotMatch(dependencyJob, /secrets\.|github-token:|npm |yarn |pnpm |pip |docker /)
+  assert.match(dependencyJob, /persist-credentials: false/)
+  assert.match(dependencyJob, /scan-security-test-lockfiles\.js/)
+  const canary = readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'security-test-dependabot-canary.yml'), 'utf8')
+  assert.match(canary, /workflow_dispatch:/)
+  assert.doesNotMatch(canary, /\n  (issues|push|pull_request):|npm install|npm ci/)
+  assert.match(canary, /languages: \[\], positiveControl: true/)
+  assert.match(canary, /environment: security-tests-cleanup/)
+  for (const text of [workflow, canary]) {
+    const cleanup = text.slice(text.indexOf('\n  cleanup:'))
+    assert.ok(cleanup.indexOf('Reject stale partial reruns before cleanup credentials')
+      < cleanup.indexOf('actions/create-github-app-token@'))
   }
 })
 
