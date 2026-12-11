@@ -1,8 +1,9 @@
 const { execFileSync } = require('node:child_process')
-const { mkdtempSync, rmSync, readFileSync } = require('node:fs')
+const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
-const getCodeQLLanguages = require('./get-codeql-languages.js')
+const { getDefaultSetupLanguages } = require('./security-test-default-setup.js')
+const EXCLUDED_PATHS = ['.github/workflows', '.github/dependabot.yml', '.github/dependabot.yaml', '.github/codeql']
 
 function gitRunner(directory, extraEnv = {}) {
   return (args, input) => execFileSync('git', [
@@ -22,7 +23,7 @@ function gitRunner(directory, extraEnv = {}) {
   }).trim()
 }
 
-function createSnapshotCommit({ git, source, sha, workflow }) {
+function createSnapshotCommit({ git, source, sha }) {
   if (!/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(source)
       || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('Invalid public source identity')
   git(['init', '--bare', '--quiet'])
@@ -30,12 +31,7 @@ function createSnapshotCommit({ git, source, sha, workflow }) {
   if (git(['rev-parse', 'FETCH_HEAD']) !== sha) throw new Error('Fetched source revision did not match the request')
   git(['read-tree', sha])
   // Never publish upstream workflows, scheduled updates, or auto-loaded CodeQL configuration.
-  git(['rm', '-r', '--cached', '--ignore-unmatch', '--',
-    '.github/workflows', '.github/dependabot.yml', '.github/dependabot.yaml', '.github/codeql'])
-  if (workflow) {
-    const blob = git(['hash-object', '-w', '--stdin'], workflow)
-    git(['update-index', '--add', '--cacheinfo', `100644,${blob},.github/workflows/codeql-analysis.yml`])
-  }
+  git(['rm', '-r', '--cached', '--ignore-unmatch', '--', ...EXCLUDED_PATHS])
   const tree = git(['write-tree'])
   // No parent: old upstream workflows and history cannot be checked out by this workflow.
   return git(['-c', 'user.name=Security test snapshot', '-c', 'user.email=security-test@users.noreply.github.com',
@@ -47,15 +43,11 @@ async function createSecurityTestRepository({ github, core, owner, repo, source,
       || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/.test(owner || '')) {
     throw new Error('Invalid isolated test repository identity')
   }
-  const selected = languages === null ? [] : getCodeQLLanguages(languages)
-  const workflow = selected.length > 0
-    ? readFileSync(path.join(__dirname, 'security-test-codeql.yml'), 'utf8')
-      .replace("language: ['javascript']", `language: ${JSON.stringify(selected)}`)
-    : null
+  const selected = languages === null ? [] : getDefaultSetupLanguages(languages)
   const directory = mkdtempSync(path.join(tmpdir(), 'action-security-snapshot-'))
   try {
     const git = gitFactory(directory)
-    const commit = createSnapshotCommit({ git, source, sha, workflow })
+    const commit = createSnapshotCommit({ git, source, sha })
     const { data: created, status } = await github.rest.repos.createInOrg({
       org: owner, name: repo, private: false, auto_init: false,
       description: `Disposable security test of ${source}@${sha}; NOT approved`,
@@ -78,9 +70,10 @@ async function createSecurityTestRepository({ github, core, owner, repo, source,
     core.setOutput('snapshot_sha', commit)
     core.setOutput('languages', JSON.stringify(selected))
     core.setOutput('language_detection', languages === null ? 'unavailable' : 'success')
+    core.setOutput('excluded_paths', JSON.stringify(EXCLUDED_PATHS))
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
 }
 
-module.exports = { createSecurityTestRepository, createSnapshotCommit }
+module.exports = { createSecurityTestRepository, createSnapshotCommit, EXCLUDED_PATHS }

@@ -38,7 +38,7 @@ test('snapshot strips upstream automation, preserves source, and has no upstream
     const sha = git(['rev-parse', 'HEAD'])
     const localGit = gitAt(destination, true)
     const commit = createSnapshotCommit({
-      source: 'fixture/action', sha, workflow: 'name: Trusted dispatch-only workflow\n',
+      source: 'fixture/action', sha,
       git(args, input) {
         const adapted = args.map(arg => arg === 'https://github.com/fixture/action.git' ? source : arg)
         return localGit(adapted, input)
@@ -46,9 +46,8 @@ test('snapshot strips upstream automation, preserves source, and has no upstream
     })
     assert.equal(localGit(['rev-list', '--count', commit]), '1')
     assert.deepEqual(localGit(['ls-tree', '-r', '--name-only', commit]).split('\n'), [
-      '.github/workflows/codeql-analysis.yml', 'action.yml', 'index.js'
+      'action.yml', 'index.js'
     ])
-    assert.equal(localGit(['show', `${commit}:.github/workflows/codeql-analysis.yml`]), 'name: Trusted dispatch-only workflow')
     assert.match(localGit(['show', `${commit}:index.js`]), /must never execute/)
     assert.equal(git(['rev-parse', 'HEAD']), sha)
     assert.match(git(['show', 'HEAD:.github/workflows/evil.yml']), /on: push/)
@@ -98,7 +97,7 @@ test('always creates a new repository, disables Actions before publishing and ne
   assert.equal(f.calls[disable][1].enabled, false)
   assert.equal(f.outputs.repository, 'security-test-42-123-1')
   assert.equal(f.outputs.snapshot_sha, 'b'.repeat(40))
-  assert.equal(f.outputs.languages, '["javascript"]')
+  assert.equal(f.outputs.languages, '["javascript-typescript"]')
   assert.ok(f.calls.every(([call]) => !call.startsWith('DELETE')))
 })
 

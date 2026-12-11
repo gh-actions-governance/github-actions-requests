@@ -60,6 +60,8 @@ jobs:
       contents: read
     outputs:
       languages: ${{ steps.languages.outputs.languages }}
+      scan_status: ${{ steps.scan.outcome }}
+      uses_docker: ${{ steps.scan.outputs.action_uses_docker }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,9 +108,11 @@ jobs:
     environment: security-tests
     outputs:
       repository: ${{ steps.create.outputs.repository }}
+      repository_id: ${{ steps.create.outputs.repository_id }}
       snapshot_sha: ${{ steps.create.outputs.snapshot_sha }}
       languages: ${{ steps.create.outputs.languages }}
       language_detection: ${{ steps.create.outputs.language_detection }}
+      excluded_paths: ${{ steps.create.outputs.excluded_paths }}
       error: ${{ steps.create.outputs.error }}
     steps:
       - uses: actions/checkout@v4
@@ -124,7 +128,7 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
           LANGUAGES: ${{ needs.inspect.outputs.languages }}
         with:
-          github-token: ${{ secrets.GH_TOKEN }}
+          github-token: ${{ secrets.SECURITY_TEST_REPO_TOKEN }}
           script: |
             try {
               require('./src/security-test-request.js').assertFreshAttempt(
@@ -146,11 +150,15 @@ jobs:
     needs: [prepare, snapshot]
     runs-on: ubuntu-latest
     environment: security-tests
-    timeout-minutes: 50
+    timeout-minutes: 40
     outputs:
       codeql: ${{ steps.scan.outputs.codeql }}
       codeql_url: ${{ steps.scan.outputs.codeql_url }}
+      codeql_status: ${{ steps.scan.outputs.codeql_status }}
+      codeql_evidence: ${{ steps.scan.outputs.codeql_evidence }}
       dependabot: ${{ steps.scan.outputs.dependabot }}
+      dependabot_evidence: ${{ steps.scan.outputs.dependabot_evidence }}
+      actions_cleanup: ${{ steps.scan.outputs.actions_cleanup }}
       error: ${{ steps.scan.outputs.error }}
     steps:
       - uses: actions/checkout@v4
@@ -171,8 +179,8 @@ jobs:
         id: token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.APP_CLIENT_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SECURITY_TEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SECURITY_TEST_APP_PRIVATE_KEY }}
           owner: ${{ env.TEST_OWNER }}
           repositories: ${{ needs.snapshot.outputs.repository }}
           permission-administration: write
@@ -185,27 +193,72 @@ jobs:
         uses: actions/github-script@v7
         env:
           REPOSITORY: ${{ needs.snapshot.outputs.repository }}
+          REPOSITORY_ID: ${{ needs.snapshot.outputs.repository_id }}
           SNAPSHOT_SHA: ${{ needs.snapshot.outputs.snapshot_sha }}
           LANGUAGES: ${{ needs.snapshot.outputs.languages }}
           LANGUAGE_DETECTION: ${{ needs.snapshot.outputs.language_detection }}
-          CORRELATION: ${{ needs.prepare.outputs.correlation }}
         with:
           github-token: ${{ steps.token.outputs.token }}
           script: |
             try {
               await require('./src/run-security-test-scans.js')({
                 github, core, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+                repositoryId: Number(process.env.REPOSITORY_ID),
                 expectedSha: process.env.SNAPSHOT_SHA, languages: JSON.parse(process.env.LANGUAGES),
-                languageDetection: process.env.LANGUAGE_DETECTION,
-                correlation: process.env.CORRELATION
+                languageDetection: process.env.LANGUAGE_DETECTION
               })
             } catch (error) {
               core.setOutput('error', error.message)
               core.setFailed(error.message)
             }
 
+  cleanup:
+    needs: [prepare, snapshot, scan]
+    if: always() && needs.snapshot.outputs.repository != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No reviewers: cleanup must not wait for another human after a failed scan.
+    environment: security-tests-cleanup
+    outputs:
+      actions_cleanup: ${{ steps.cleanup.outputs.actions_cleanup }}
+      error: ${{ steps.cleanup.outputs.error }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create cleanup-only scoped token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SECURITY_TEST_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SECURITY_TEST_APP_PRIVATE_KEY }}
+          owner: ${{ env.TEST_OWNER }}
+          repositories: ${{ needs.snapshot.outputs.repository }}
+          permission-administration: write
+          permission-actions: write
+      - name: Disable Actions and cancel unfinished test runs
+        id: cleanup
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.snapshot.outputs.repository }}
+          REPOSITORY_ID: ${{ needs.snapshot.outputs.repository_id }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            try {
+              await require('./src/cleanup-security-test.js').cleanupSecurityTest({
+                github, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+                repositoryId: Number(process.env.REPOSITORY_ID)
+              })
+              core.setOutput('actions_cleanup', 'disabled-and-verified')
+            } catch (error) {
+              core.setOutput('actions_cleanup', 'FAILED')
+              core.setOutput('error', error.message)
+              core.setFailed(error.message)
+            }
+
   report:
-    needs: [prepare, inspect, snapshot, scan]
+    needs: [prepare, inspect, snapshot, scan, cleanup]
     if: always() && needs.prepare.outputs.issue != ''
     runs-on: ubuntu-latest
     permissions:
@@ -225,7 +278,30 @@ jobs:
             const request = jobs.prepare.outputs
             const snapshot = jobs.snapshot.outputs
             const scan = jobs.scan.outputs
+            const cleanup = jobs.cleanup.outputs
             const stale = request.correlation && request.correlation !== `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`
+            const evidence = {
+              schema_version: 1, test_only: true, promotion_authorized: false,
+              request: { ...context.repo, issue: Number(request.issue), run_id: context.runId, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) },
+              source: { repository: request.source, sha: request.sha },
+              snapshot: { owner: process.env.TEST_OWNER, repository: snapshot.repository,
+                repository_id: Number(snapshot.repository_id) || null, sha: snapshot.snapshot_sha,
+                excluded_paths: snapshot.excluded_paths ? JSON.parse(snapshot.excluded_paths) : [] },
+              inspection: { status: jobs.inspect.result, scan_status: jobs.inspect.outputs.scan_status,
+                docker_applicability: jobs.inspect.outputs.uses_docker || 'unavailable' },
+              codeql: { status: scan.codeql_status || 'unavailable',
+                error: scan.error || null,
+                result: scan.codeql_evidence ? JSON.parse(scan.codeql_evidence) : null },
+              dependabot: scan.dependabot_evidence ? JSON.parse(scan.dependabot_evidence) : { readiness: 'unavailable' },
+              actions_cleanup: {
+                status: !snapshot.repository ? 'not applicable: no test repository created'
+                  : jobs.cleanup.result === 'success' && cleanup.actions_cleanup === 'disabled-and-verified'
+                    ? 'disabled-and-verified' : 'NOT VERIFIED',
+                independent_job: jobs.cleanup.result, in_process: scan.actions_cleanup || 'unavailable'
+              },
+              fresh_attempt: Boolean(request.correlation) && !stale
+            }
+            require('node:fs').writeFileSync('security-test-evidence.json', JSON.stringify(evidence, null, 2))
             const body = [
               `## Isolated security test ${context.runId}, attempt ${process.env.GITHUB_RUN_ATTEMPT}`,
               stale
@@ -235,10 +311,12 @@ jobs:
               `Source: ${request.source || 'unavailable'} at ${request.sha || 'unavailable'}.`,
               `Test repository: ${snapshot.repository ? `${process.env.TEST_OWNER}/${snapshot.repository}` : 'not created'}.`,
               `Snapshot: ${snapshot.snapshot_sha || 'unavailable'}.`,
+              `CodeQL covers only that sanitized snapshot, NOT the original source SHA. Excluded paths: ${snapshot.excluded_paths || 'unavailable'}. This test evidence does not authorize promotion.`,
               ...Object.entries(jobs).map(([name, job]) => `- ${name}: ${job.result}${job.outputs.error ? ` - ${job.outputs.error}` : ''}`),
               `Source configuration / Trivy: see the source-inspection artifact in the request run; a failed inspection is unavailable, not zero findings.`,
               `CodeQL: ${scan.codeql || 'Unavailable; scan did not produce results'}`,
               `Dependabot: ${scan.dependabot || 'Unavailable; alert collection did not complete'}`,
+              `Actions cleanup: ${evidence.actions_cleanup.status}. Cleanup job: ${jobs.cleanup.result}.`,
               `Dependency graph/advisory processing has no completion proof here; this is NOT a clean Dependabot verdict.`,
               `No repositories, labels, old issues, or findings were reset or deleted. Test repositories are retained for deliberate administrator cleanup.`,
               `[Request run and artifacts](${process.env.RUN_URL})${scan.codeql_url ? ` | [CodeQL run](${scan.codeql_url})` : ''}`,
@@ -250,3 +328,8 @@ jobs:
               body, author: 'github-actions[bot]'
             })
             if (stale) core.setFailed('A partial rerun is not a fresh test; comment /test-action or rerun ALL jobs')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: security-test-evidence.json

@@ -4,7 +4,6 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 
 const workflow = readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'security-test.yml'), 'utf8')
-const template = readFileSync(path.join(__dirname, 'security-test-codeql.yml'), 'utf8')
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
 
 function scripts(text) {
@@ -29,18 +28,19 @@ test('candidate execution is separate from App/PAT control jobs and inherited wo
   assert.equal([...inspection.matchAll(/persist-credentials: false/g)].length, 2)
   const control = workflow.slice(workflow.indexOf('\n  snapshot:'), workflow.indexOf('\n  report:'))
   assert.doesNotMatch(control, /download-artifact|path: action|working-directory: action/)
+  assert.doesNotMatch(workflow, /secrets\.GH_TOKEN|secrets\.APP_PRIVATE_KEY|vars\.APP_CLIENT_ID/)
   assert.match(control, /repositories: \$\{\{ needs\.snapshot\.outputs\.repository \}\}/)
   assert.ok(control.indexOf('Reject stale partial reruns') < control.indexOf('name: Create token'))
   assert.match(workflow, /if: always\(\) && needs\.prepare\.result == 'success'/)
-  assert.doesNotMatch(template, /secrets\.|APP_PRIVATE_KEY|GH_TOKEN|workflow_call:|push:|pull_request:/)
-  assert.match(template, /persist-credentials: false/)
-  assert.match(template, /category: codeql-request-/)
+  assert.match(workflow, /environment: security-tests-cleanup/)
+  assert.match(workflow, /if: always\(\) && needs\.snapshot\.outputs\.repository != ''/)
+  assert.match(workflow, /repositoryId: Number\(process\.env\.REPOSITORY_ID\)/)
 })
 
 test('all embedded control scripts compile without interpolating issue data into code', () => {
   const credentialWorkflow = readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'security-test-credentials.yml'), 'utf8')
   const embedded = scripts(workflow + '\n' + credentialWorkflow)
-  assert.equal(embedded.length, 7)
+  assert.equal(embedded.length, 8)
   for (const script of embedded) {
     assert.doesNotMatch(script, /\$\{\{\s*github\.event/)
     assert.doesNotThrow(() => new AsyncFunction('github', 'core', 'context', 'process', 'require', script))
@@ -60,12 +60,19 @@ test('report-only reruns are stale, while disabled first attempts are clearly no
       prepare: { result: correlation ? 'success' : 'failure', outputs: { issue: '42', correlation } },
       inspect: { result: 'failure', outputs: {} },
       snapshot: { result: 'skipped', outputs: {} },
-      scan: { result: 'skipped', outputs: {} }
+      scan: { result: 'skipped', outputs: {} },
+      cleanup: { result: 'skipped', outputs: {} }
     }
     await report({}, { setFailed: error => failures.push(error) },
       { runId: 123, repo: { owner: 'requests', repo: 'actions' } },
       { env: { JOBS: JSON.stringify(jobs), GITHUB_RUN_ATTEMPT: '2', RUN_URL: 'https://example.invalid/run', TEST_OWNER: 'disposable' } },
       name => {
+        if (name === 'node:fs') return { writeFileSync(file, content) {
+          assert.equal(file, 'security-test-evidence.json')
+          const evidence = JSON.parse(content)
+          assert.equal(evidence.test_only, true)
+          assert.equal(evidence.promotion_authorized, false)
+        } }
         assert.equal(name, './src/post-stage-comment.js')
         return async args => { posted = args }
       })
