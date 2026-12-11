@@ -57,9 +57,11 @@ test('report-only reruns are stale, while disabled first attempts are clearly no
     let posted
     const failures = []
     const jobs = {
-      prepare: { result: correlation ? 'success' : 'failure', outputs: { issue: '42', correlation } },
-      inspect: { result: 'failure', outputs: {} },
-      snapshot: { result: 'skipped', outputs: {} },
+      prepare: { result: correlation ? 'success' : 'failure', outputs: {
+        issue: '42', correlation, source: 'fixture/action', sha: 'a'.repeat(40)
+      } },
+      inspect: { result: 'failure', outputs: { languages: '{"JavaScript":100,"Rust":12}' } },
+      snapshot: { result: 'success', outputs: { snapshot_sha: 'b'.repeat(40), languages: '["javascript-typescript"]' } },
       scan: { result: 'skipped', outputs: {} },
       cleanup: { result: 'skipped', outputs: {} }
     }
@@ -72,6 +74,10 @@ test('report-only reruns are stale, while disabled first attempts are clearly no
           const evidence = JSON.parse(content)
           assert.equal(evidence.test_only, true)
           assert.equal(evidence.promotion_authorized, false)
+          assert.equal(evidence.source.sha, 'a'.repeat(40))
+          assert.equal(evidence.snapshot.sha, 'b'.repeat(40))
+          assert.equal(evidence.inspection.detected_languages.Rust, 12)
+          assert.deepEqual(evidence.codeql.selected_languages, ['javascript-typescript'])
         } }
         assert.equal(name, './src/post-stage-comment.js')
         return async args => { posted = args }
