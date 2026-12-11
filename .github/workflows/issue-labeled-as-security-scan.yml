@@ -19,6 +19,9 @@ jobs:
   find-action-name:
     runs-on: ubuntu-latest
     if: github.event.label.name == 'security-check' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write
 
     outputs:
       action: ${{ steps.get-action.outputs.action }}

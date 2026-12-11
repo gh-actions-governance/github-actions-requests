@@ -44,6 +44,12 @@ Currently we run the following checks:
 - If the action uses a container, we run a [Trivy](https://github.com/aquasecurity/trivy) scan and check the alerts.
 
 # Configuration
+The security workflow's request-detection job explicitly grants its
+`GITHUB_TOKEN` `contents: read` for checkout and repository lookup, and
+`issues: write` to read request issues and post progress comments. This
+job-level grant works with a read-only repository token default and does not
+grant write access to the other jobs or to sandbox and hosting repositories.
+
 For configuration of the workflows in this repository, we use the following secrets:
 
 |Name|Example value|Description|
