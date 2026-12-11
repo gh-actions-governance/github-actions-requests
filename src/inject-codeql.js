@@ -1,4 +1,16 @@
-module.exports = async ({github, owner, repo, languages}) => {
+const assertForkSourceRevision = require('./assert-fork-source-revision.js')
+const COMMIT_SHA_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i
+
+function wait(milliseconds) {
+    return new Promise(_resolve => {
+        if (typeof milliseconds !== 'number') {
+        throw new Error('milliseconds not a number')
+        }
+        setTimeout(() => _resolve('done!'), milliseconds)
+    })
+}
+
+module.exports = async ({github, owner, repo, languages, sleep = wait}) => {
 
     async function addCodeQLworkflow(github, owner, repo, languageString) {
         
@@ -11,7 +23,7 @@ module.exports = async ({github, owner, repo, languages}) => {
         
         const targetPath = ".github/workflows/codeql-analysis.yml"                                    
         console.log(`Uploading the CodeQL workflow to the forked repository`)
-        await github.rest.repos.createOrUpdateFileContents({
+        const {data} = await github.rest.repos.createOrUpdateFileContents({
             owner,
             repo,
             path: targetPath,
@@ -21,12 +33,12 @@ module.exports = async ({github, owner, repo, languages}) => {
         })
 
         // wait for the backend to process the new file, so that we don't trigger it to fast
-        await wait(5000)
+        await sleep(5000)
         console.log('CodeQL workflow uploaded')
-        return targetPath
+        return {targetPath, scanCommit: data.commit.sha}
     }
 
-    async function deleteExistingWorkflows(github, owner, repo) {   
+    async function deleteExistingWorkflows(github, owner, repo, expectedSourceCommit) {
         console.log(`Deleting existing workflows in the fork`) 
         // load default branch from repo
         const {data: repository} = await github.rest.repos.get({
@@ -38,26 +50,28 @@ module.exports = async ({github, owner, repo, languages}) => {
         
         // get ref for default branch
         const ref = repository.default_branch
-        try {
-          // https://docs.github.com/en/rest/reference/git#get-a-reference
-          const {
-            data: {
-              object: {sha}
-            }
-          } = await github.request('GET /repos/{owner}/{repo}/git/ref/{ref}', {
-            owner,
-            repo,
-            ref: `heads/${ref}`
-          })
+        // https://docs.github.com/en/rest/reference/git#get-a-reference
+        const {
+          data: {
+            object: {sha}
+          }
+        } = await github.request('GET /repos/{owner}/{repo}/git/ref/{ref}', {
+          owner,
+          repo,
+          ref: `heads/${ref}`
+        })
 
-          // delete everything in the .github/workflows folder
-          // https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch
-          const {
-            createCommitOnBranch: {
-              commit: {oid}
-            }
-          } = await github.graphql(
-            `mutation (
+        if (typeof sha !== 'string' || !COMMIT_SHA_PATTERN.test(sha) ||
+            sha.toLowerCase() !== expectedSourceCommit) {
+          throw new Error(
+            `Fork [${owner}/${repo}] changed from source revision [${expectedSourceCommit}] before CodeQL setup; found [${sha}].`
+          )
+        }
+
+        // delete everything in the .github/workflows folder
+        // https://docs.github.com/en/graphql/reference/mutations#createcommitonbranch
+        await github.graphql(
+          `mutation (
           $nwo: String!,
           $branch: String!,
           $oid: GitObjectID!
@@ -79,20 +93,8 @@ module.exports = async ({github, owner, repo, languages}) => {
               oid: sha
             }
           )
-          this.oid = oid || sha
-        } catch (error) {
-          console.log(`Error deleting content from .github/workflows: [${error}]`)
-        }
-        return ref
-    }
 
-    function wait(milliseconds) {
-      return new Promise(_resolve => {
-          if (typeof milliseconds !== 'number') {
-          throw new Error('milliseconds not a number')
-          }
-          setTimeout(() => _resolve('done!'), milliseconds)
-      })
+        return ref
     }
 
     function loadLanguagesToAnalyse(languages) {
@@ -112,8 +114,23 @@ module.exports = async ({github, owner, repo, languages}) => {
 
     console.log(`Looking at this repository: [${owner}/${repo}]`)
     const { languageString, languagesToAnalyse } = loadLanguagesToAnalyse(languages)
-    const ref = await deleteExistingWorkflows(github, owner, repo)
-    const targetPath = await addCodeQLworkflow(github, owner, repo, languageString)
+    const sourceRevision = await assertForkSourceRevision({github, owner, repo})
+    console.log(`Verified CodeQL source revision [${sourceRevision.sourceCommit}] from [${sourceRevision.sourceOwner}/${sourceRevision.sourceRepo}]`)
+    const ref = await deleteExistingWorkflows(github, owner, repo, sourceRevision.sourceCommit)
+    const {targetPath, scanCommit} = await addCodeQLworkflow(github, owner, repo, languageString)
+    const {data: branch} = await github.rest.repos.getBranch({owner, repo, branch: ref})
+    const currentCommit = branch?.commit?.sha
+    if (typeof scanCommit !== 'string' || !COMMIT_SHA_PATTERN.test(scanCommit) ||
+        typeof currentCommit !== 'string' || !COMMIT_SHA_PATTERN.test(currentCommit) ||
+        currentCommit.toLowerCase() !== scanCommit.toLowerCase()) {
+      throw new Error(`Fork [${owner}/${repo}] changed while installing the CodeQL workflow; refusing to scan an unverified revision.`)
+    }
 
-    return { ref, targetPath, codeqlLanguages: languagesToAnalyse }
+    return {
+        ref,
+        targetPath,
+        codeqlLanguages: languagesToAnalyse,
+        sourceCommit: sourceRevision.sourceCommit,
+        scanCommit
+    }
 }
