@@ -44,6 +44,132 @@ Currently we run the following checks:
 - Which detected languages were selected for CodeQL, and which per-language scans completed successfully? Partial and failed runs are reported separately.
 - For container actions described by root metadata, we run a [Trivy](https://github.com/aquasecurity/trivy) image scan when the image is `Dockerfile` or a `docker://` reference; other image paths are unsupported. Counts cover LOW/MEDIUM and HIGH/CRITICAL vulnerability and secret findings from its JSON report; UNKNOWN severities are not included. Failed or invalid scans are unavailable, not zero findings. Building a local Dockerfile executes untrusted build instructions and requires an isolated runner.
 
+# Repeatable security tests (not approval)
+
+Use the **Repeat an action security test** issue form, not the normal request
+form. A maintainer with repository `write`, `maintain`, or `admin` permission can
+open it or comment exactly `/test-action` on the open test issue. Each authorized
+attempt resolves `uses: owner/repository[@ref]` to an exact public source commit
+and creates a **new non-fork** repository named
+`security-test-<issue>-<run>-<attempt>` in the dedicated test organization.
+The same action can already have real requests, labels, results and sandbox
+forks: none are reset, deleted, reused, or synchronized by this lane. Concurrent
+attempts use different repositories and comments. There is no shared action
+status to clear.
+
+The test issue cannot enter the normal `security-check`,
+`load-dependabot-alerts`, or `final-signoff` fork paths. Do not remove its test
+title or request-mode field; use a separate normal request for a real review.
+No test workflow applies an approval label, invokes final signoff, or promotes
+anything to the hosting organization. A completed test is not a safety verdict
+or a replacement for human review.
+
+## Administrator setup and credential check
+
+This lane is opt-in. Before enabling it, deploy the correlated CodeQL helpers
+from [#64](https://github.com/gh-actions-governance/github-actions-requests/pull/64)
+together with these files; the old "most recent CodeQL run" helpers are not
+compatible. The ordinary request and Dependabot workflows are not used by the
+test lane.
+
+1. Choose a **dedicated disposable GitHub.com organization**, separate from the
+   request and production organizations, with no production access, organization
+   secrets, private-network runner connectivity or self-hosted runners for these
+   tests. Public snapshot repositories are retained and consume storage and
+   Actions minutes. Review the source license and redistribution permission
+   first; unknown licenses, private sources, and action subpaths are rejected.
+1. Create a protected `security-tests-execution` environment in this request
+   repository with required reviewers, trusted deployment branches, and **no
+   secrets**. This approves source inspection and possible Dockerfile execution
+   on a disposable standard GitHub-hosted runner.
+1. Create a protected `security-tests` environment, also restricted to trusted
+   deployment branches and required reviewers, for control jobs only. Configure
+   its `GH_TOKEN` secret to a PAT that can create public repositories, administer
+   Actions settings, and push workflow files **only in the disposable
+   organization**. The production fork PAT is not needed. Configure
+   `APP_CLIENT_ID` and `APP_PRIVATE_KEY` here to override the ordinary sandbox
+   credentials with a test-only App installation. Grant Administration write,
+   Actions write, Contents read, Security events read, Dependabot alerts read,
+   and implicit Metadata read. It must gain access to each newly created test
+   repository before token creation. All-repository installation access includes
+   future repositories; use it only in the dedicated disposable organization.
+1. Set request-repository variable `SECURITY_TEST_OWNER` to that organization.
+   Administrators must actually create/protect both environments before setting
+   `SECURITY_TESTS_ENABLED=true`: a YAML environment name alone does not enforce
+   reviewers. The App private key and PAT are never passed to candidate code.
+1. For a credential-only check, explicitly authorize and create an empty
+   disposable `security-test-probe-<name>` repository there and set repository
+   variable `SECURITY_TEST_PROBE_REPOSITORY` to its name. Run **Check isolated
+   security test App credentials** from the default branch and approve its
+   environment. It mints the same repository-scoped App permissions and performs
+   only repository/Actions-settings reads; it does not dispatch a scan, change a
+   setting, import source, or exercise the PAT. Missing/invalid credentials and
+   inaccessible installations fail rather than falling back to another token.
+
+No live credential check, scan, repository creation, settings change, or
+promotion was performed to develop this feature. Running either workflow is a
+separate, explicit authorization for the configured disposable targets.
+
+## Running and repeating a test
+
+After setup, fill in the test issue form with, for example,
+`uses: owner/repository@<reviewed-ref-or-commit>`. Opening it as a maintainer starts
+the test; another author must wait for a maintainer to comment `/test-action`.
+Approve the environment gates after checking the exact source SHA in the
+`prepare` job. Subsequent `/test-action` comments start entirely fresh attempts
+on the same issue. The **Isolated action security test** manual workflow also
+accepts an open test issue number.
+
+Use **Re-run all jobs**, not **Re-run failed jobs**, when using GitHub's rerun UI.
+Partial reruns that retain an earlier attempt's destination or correlation are
+rejected before minting the scan token or creating/publishing a snapshot.
+Reporting-only reruns are explicitly marked stale rather than presented as a
+fresh full test. To pin multiple attempts to identical source, use the full
+commit SHA; a moving tag or branch can resolve differently next time.
+
+| Stage | What the test actually does |
+|---|---|
+| Source inspection | Checks the original exact source snapshot for root action metadata, `.github`, workflows, Dependabot configuration and CodeQL setup, using the existing scanner. GitHub Linguist selects the supported CodeQL languages at that revision. |
+| Trivy, when applicable | Uses the existing JSON-report scanner for root Docker actions with `Dockerfile` or `docker://...` metadata. Building a Dockerfile executes untrusted instructions on the credential-free disposable inspection runner. Other image paths, missing tools and invalid reports are failures/unavailable, not zero findings. |
+| Fresh test repository | Imports tracked Git objects without checking out or executing candidate code in the credentialed control job. Removes upstream workflows, scheduled Dependabot configuration and auto-loaded CodeQL configuration **only from the new snapshot**, then adds the trusted, dispatch-only CodeQL workflow. The synthetic root commit has no upstream history; other tracked source/license files remain. Existing forks are never consulted or modified. |
+| CodeQL | Dispatches the trusted workflow on the sanitized snapshot and correlates the run and per-language analyses with the request run/attempt and snapshot SHA. Autobuild can execute untrusted source on a separate standard GitHub-hosted runner with only that disposable repository's limited `GITHUB_TOKEN`, never the App key or PAT. Failed, partial, missing, stale or delayed results are not clean results. |
+| Dependabot | Enables vulnerability alerts on the new repository and retrieves all pages of visible open alerts, including critical severity. This does not enable scheduled version updates or prove dependency/advisory processing has completed. Alert visibility is always reported as **UNVERIFIED readiness**; an empty response is not a clean scan. API failures are unavailable. |
+| Reporting | Appends attempt-specific results and run links to this test issue; original source-inspection outputs and Trivy JSON are in the request run's artifact. Inspection failure does not prevent independent CodeQL/Dependabot attempts. Approval and promotion are deliberately excluded. |
+
+This is the full **applicable automated test path**, not an end-to-end approval
+or a complete security assessment. GitHub offers no completion proof for
+Dependabot advisory processing here; review the new repository's dependency
+graph and alerts later if results are delayed. Container scans do not establish
+CodeQL coverage, unsupported languages are explicit, and the original source
+SHA differs from the sanitized CodeQL snapshot SHA. Submodules and Git LFS
+contents are not materialized, and source under the removed automation/config
+paths is not included in CodeQL coverage. Runtime downloads, bundled code, malicious
+behavior, source license obligations and production usability still require
+manual review. Organization policies or unavailable hosted tools can block a
+stage, and App token lifetime limits the scan job to 50 minutes.
+
+Repository-name collisions fail closed: the workflow never reuses or deletes a
+repository, even after an interrupted attempt. Failed publication leaves the
+new repository disabled for Actions where possible; inspect the failed run and
+its attempt-specific repository name. An administrator must deliberately review
+and remove retained disposable repositories when no longer needed; there is no
+automatic cleanup or permission to delete other repositories or findings.
+Normal issue-open project/notification workflows may still run as usual.
+
+For safe local checks without credentials, GitHub writes, or candidate
+execution:
+
+```shell
+node --test src/security-test-request.test.js src/create-security-test-repository.test.js src/run-security-test-scans.test.js
+node .github/skills/request-process-trial/scripts/trial.js
+```
+
+These are mocked control-flow tests and a disposable local snapshot/parser
+trial, not evidence that remote permissions, Trivy, CodeQL or Dependabot worked.
+The [marketplace blog](https://github.com/rajbos/rajbos.github.io/blob/main/_posts/2021-10-14-GitHub-Actions-Internal-Marketplace.md)
+should link to this test lane and distinguish disposable snapshots, asynchronous
+Dependabot observations, and manual production signoff; it is not changed here.
+
 # Manual action review with Microsoft APM
 
 The optional `github-action-security-review` skill is pulled in with

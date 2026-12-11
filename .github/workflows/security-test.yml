@@ -1,0 +1,252 @@
+name: Isolated action security test
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Open security test issue number (starts a fresh attempt)
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  TEST_OWNER: ${{ vars.SECURITY_TEST_OWNER }}
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && startsWith(github.event.issue.title, '[Security test]')) ||
+      (github.event_name == 'issue_comment' && github.event.comment.body == '/test-action')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      issue: ${{ steps.request.outputs.issue }}
+      source: ${{ steps.request.outputs.source }}
+      sha: ${{ steps.request.outputs.sha }}
+      repository: ${{ steps.request.outputs.repository }}
+      correlation: ${{ steps.request.outputs.correlation }}
+      error: ${{ steps.request.outputs.error }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        id: request
+        env:
+          ENABLED: ${{ vars.SECURITY_TESTS_ENABLED }}
+        with:
+          script: |
+            try {
+              await require('./src/security-test-request.js').prepareSecurityTest({
+                github, context, core, sandboxOwner: process.env.TEST_OWNER,
+                enabled: process.env.ENABLED
+              })
+            } catch (error) {
+              core.setOutput('error', error.message)
+              core.setFailed(error.message)
+            }
+
+  inspect:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment: security-tests-execution
+    # No App key, PAT, environment secrets, or issue-write token in this job.
+    permissions:
+      contents: read
+    outputs:
+      languages: ${{ steps.languages.outputs.languages }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.prepare.outputs.source }}
+          ref: ${{ needs.prepare.outputs.sha }}
+          path: action
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - run: gem install github-linguist --no-document
+      - name: Detect languages at the requested revision
+        id: languages
+        working-directory: action
+        run: |
+          languages="$(github-linguist --json)"
+          source "$GITHUB_WORKSPACE/src/github-output.sh"
+          write_output languages "$languages"
+      - name: Inspect source configuration and scan container when applicable
+        id: scan
+        run: bash src/security-scan.sh
+        env:
+          ACTION: ${{ needs.prepare.outputs.source }}
+      - name: Record source inspection
+        if: always()
+        env:
+          INSPECTION: ${{ toJSON(steps.scan.outputs) }}
+        run: printf '%s\n' "$INSPECTION" > source-inspection.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-inspection-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            source-inspection.json
+            issues
+
+  snapshot:
+    needs: [prepare, inspect]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    environment: security-tests
+    outputs:
+      repository: ${{ steps.create.outputs.repository }}
+      snapshot_sha: ${{ steps.create.outputs.snapshot_sha }}
+      languages: ${{ steps.create.outputs.languages }}
+      language_detection: ${{ steps.create.outputs.language_detection }}
+      error: ${{ steps.create.outputs.error }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create a NEW sanitized non-fork test repository
+        uses: actions/github-script@v7
+        id: create
+        env:
+          REPOSITORY: ${{ needs.prepare.outputs.repository }}
+          CORRELATION: ${{ needs.prepare.outputs.correlation }}
+          SOURCE: ${{ needs.prepare.outputs.source }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+          LANGUAGES: ${{ needs.inspect.outputs.languages }}
+        with:
+          github-token: ${{ secrets.GH_TOKEN }}
+          script: |
+            try {
+              require('./src/security-test-request.js').assertFreshAttempt(
+                process.env.REPOSITORY, process.env.CORRELATION,
+                context.runId, process.env.GITHUB_RUN_ATTEMPT
+              )
+              await require('./src/create-security-test-repository.js').createSecurityTestRepository({
+                github, core, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+                source: process.env.SOURCE, sha: process.env.SOURCE_SHA,
+                languages: process.env.LANGUAGES ? JSON.parse(process.env.LANGUAGES) : null,
+                token: core.getInput('github-token', {required: true})
+              })
+            } catch (error) {
+              core.setOutput('error', error.message)
+              core.setFailed(error.message)
+            }
+
+  scan:
+    needs: [prepare, snapshot]
+    runs-on: ubuntu-latest
+    environment: security-tests
+    timeout-minutes: 50
+    outputs:
+      codeql: ${{ steps.scan.outputs.codeql }}
+      codeql_url: ${{ steps.scan.outputs.codeql_url }}
+      dependabot: ${{ steps.scan.outputs.dependabot }}
+      error: ${{ steps.scan.outputs.error }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reject stale partial reruns before creating credentials
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.snapshot.outputs.repository }}
+          CORRELATION: ${{ needs.prepare.outputs.correlation }}
+        with:
+          script: |
+            require('./src/security-test-request.js').assertFreshAttempt(
+              process.env.REPOSITORY, process.env.CORRELATION,
+              context.runId, process.env.GITHUB_RUN_ATTEMPT
+            )
+      - name: Create token scoped only to this attempt
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ env.TEST_OWNER }}
+          repositories: ${{ needs.snapshot.outputs.repository }}
+          permission-administration: write
+          permission-actions: write
+          permission-contents: read
+          permission-security-events: read
+          permission-vulnerability-alerts: read
+      - name: Run and collect scans
+        id: scan
+        uses: actions/github-script@v7
+        env:
+          REPOSITORY: ${{ needs.snapshot.outputs.repository }}
+          SNAPSHOT_SHA: ${{ needs.snapshot.outputs.snapshot_sha }}
+          LANGUAGES: ${{ needs.snapshot.outputs.languages }}
+          LANGUAGE_DETECTION: ${{ needs.snapshot.outputs.language_detection }}
+          CORRELATION: ${{ needs.prepare.outputs.correlation }}
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: |
+            try {
+              await require('./src/run-security-test-scans.js')({
+                github, core, owner: process.env.TEST_OWNER, repo: process.env.REPOSITORY,
+                expectedSha: process.env.SNAPSHOT_SHA, languages: JSON.parse(process.env.LANGUAGES),
+                languageDetection: process.env.LANGUAGE_DETECTION,
+                correlation: process.env.CORRELATION
+              })
+            } catch (error) {
+              core.setOutput('error', error.message)
+              core.setFailed(error.message)
+            }
+
+  report:
+    needs: [prepare, inspect, snapshot, scan]
+    if: always() && needs.prepare.outputs.issue != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const jobs = JSON.parse(process.env.JOBS)
+            const request = jobs.prepare.outputs
+            const snapshot = jobs.snapshot.outputs
+            const scan = jobs.scan.outputs
+            const stale = request.correlation && request.correlation !== `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`
+            const body = [
+              `## Isolated security test ${context.runId}, attempt ${process.env.GITHUB_RUN_ATTEMPT}`,
+              stale
+                ? `BLOCKED / STALE: this partial rerun did not create a fresh test. Any retained results below belong to the earlier attempt.`
+                : request.correlation ? `Fresh attempt.` : `NOT STARTED: authorization or setup failed; see the prepare error below.`,
+              `TEST ONLY: not approval, not final signoff, no promotion.`,
+              `Source: ${request.source || 'unavailable'} at ${request.sha || 'unavailable'}.`,
+              `Test repository: ${snapshot.repository ? `${process.env.TEST_OWNER}/${snapshot.repository}` : 'not created'}.`,
+              `Snapshot: ${snapshot.snapshot_sha || 'unavailable'}.`,
+              ...Object.entries(jobs).map(([name, job]) => `- ${name}: ${job.result}${job.outputs.error ? ` - ${job.outputs.error}` : ''}`),
+              `Source configuration / Trivy: see the source-inspection artifact in the request run; a failed inspection is unavailable, not zero findings.`,
+              `CodeQL: ${scan.codeql || 'Unavailable; scan did not produce results'}`,
+              `Dependabot: ${scan.dependabot || 'Unavailable; alert collection did not complete'}`,
+              `Dependency graph/advisory processing has no completion proof here; this is NOT a clean Dependabot verdict.`,
+              `No repositories, labels, old issues, or findings were reset or deleted. Test repositories are retained for deliberate administrator cleanup.`,
+              `[Request run and artifacts](${process.env.RUN_URL})${scan.codeql_url ? ` | [CodeQL run](${scan.codeql_url})` : ''}`,
+              `For a fresh attempt, comment \`/test-action\` or rerun ALL jobs, not only failed jobs.`
+            ].join('\n\n')
+            await require('./src/post-stage-comment.js')({
+              github, ...context.repo, issue_number: Number(request.issue),
+              stage: `security-test-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}`,
+              body, author: 'github-actions[bot]'
+            })
+            if (stale) core.setFailed('A partial rerun is not a fresh test; comment /test-action or rerun ALL jobs')
