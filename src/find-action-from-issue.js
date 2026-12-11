@@ -91,6 +91,7 @@ module.exports = async ({github, owner, repo, issue_number, core}) => {
     core.setOutput('action', action)
     core.setOutput('owner', actionOwner)
     core.setOutput('name', actionName)
+    core.setOutput('fork_name', `${actionOwner}__${actionName}`)
   }
 
   return { result, action }

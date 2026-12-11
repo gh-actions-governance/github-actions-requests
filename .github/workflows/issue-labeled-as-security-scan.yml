@@ -24,6 +24,7 @@ jobs:
       action: ${{ steps.get-action.outputs.action }}
       owner: ${{ steps.get-action.outputs.owner }}
       name: ${{ steps.get-action.outputs.name }}
+      fork_name: ${{ steps.get-action.outputs.fork_name }}
       request_owner: ${{ steps.get-action.outputs.request_owner }}
       request_repo: ${{ steps.get-action.outputs.request_repo }}
       request_issue: ${{ steps.get-action.outputs.request_issue }}
@@ -133,47 +134,31 @@ jobs:
     runs-on: ubuntu-latest
     name: Fork action to test organization
     needs: find-action-name
+    outputs:
+      repo_name: ${{ steps.fork-action.outputs.repo_name }}
     steps:
     - uses: actions/checkout@v2
-    - uses: actions/github-script@v5  
-      name: Check input variables have values     
-      with: 
+    - id: fork-action
+      name: Fork the action repository to ${{ env.FORK_OWNER }}
+      uses: actions/github-script@v5
+      with:
         github-token: ${{ secrets.GH_TOKEN }}
         script: |
-          
-          // note: owner is now the organization the FORK lives in:
-          const repo = `${{ needs.find-action-name.outputs.name }}`
-          const owner = `${{ needs.find-action-name.outputs.owner }}`
-          const org = "${{ env.FORK_OWNER }}"
-
-          if (repo === null || repo === '') {
-            console.log(`repo not found in the outputs of the find-action-name step`)
-            console.log(`repo: [${{ needs.find-action-name.outputs.name }}]`)
-            return 1
-          }
-
-          if (owner === null || owner === '') {
-            console.log(`owner not found in the outputs of the find-action-name step`)
-            console.log(`owner: [${{ needs.find-action-name.outputs.repo }}]`)
-            return 1
-          }
-
-          if (org === null || org === '') {
-            console.log(`org not found in the outputs of the find-action-name step`)
-            console.log(`org: [${{ needs.find-action-name.outputs.repo }}]`)
-            return 1
-          }
-
-          return 0
-
-    - name: Fork the action repository to rajbos-actions-test
-      uses: rajbos-actions/forker@v0.0.1
-      with:
-        token: ${{ secrets.GH_TOKEN }}
-        repo: ${{ needs.find-action-name.outputs.name }}
-        owner: ${{ needs.find-action-name.outputs.owner }}
-        org: ${{ env.FORK_OWNER }}
-        # todo: add a new comment to the issue indication the action of forking the repo over to the other org?
+          const { ensureFork } = require('./src/fork-action.js')
+          const fork = await ensureFork({
+            github,
+            sourceOwner: process.env.SOURCE_OWNER,
+            sourceRepo: process.env.SOURCE_REPO,
+            destinationOwner: process.env.FORK_OWNER,
+            forkName: process.env.FORK_NAME
+          })
+          core.setOutput('repo_name', fork.name)
+          console.log(`Using fork ${fork.full_name}${fork.isExisting ? ' (already exists)' : ''}`)
+      env:
+        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
+        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
+        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+        FORK_OWNER: ${{ env.FORK_OWNER }}
 
   # since dependabot alerts and dependency graph is enabled on the organization level, but that will not be enabled on new forks
   # we need to enable the features on the new forked repo
@@ -190,8 +175,8 @@ jobs:
           script: |
             
             // note: owner is now the organization the FORK lives in:
-            const owner = "${{ env.FORK_OWNER }}"
-            const repo = "${{ needs.find-action-name.outputs.name }}"
+            const owner = process.env.FORK_OWNER
+            const repo = process.env.ACTION_NAME
 
             // enable dependabot security updates for the repo
             await github.request('PUT /repos/{owner}/{repo}/vulnerability-alerts', {
@@ -200,6 +185,9 @@ jobs:
             })
 
             console.log(`Enabled dependabot on the forked repo ${owner}/${repo}. We don't know when those checks are completed. Use another label to trigger the 'dependabot-alerts' workflow`)
+        env:
+          FORK_OWNER: "${{ env.FORK_OWNER }}"
+          ACTION_NAME: ${{ needs.fork-action-test.outputs.repo_name }}
   
   # check if the original repo had:
   # 1) a dependabot configuration file
@@ -267,6 +255,7 @@ jobs:
       - get-languages-from-action
     outputs:
       codeql: ${{ steps.get-codeql-results.outputs.codeql }}
+      forked_repo_name: ${{ needs.fork-action-test.outputs.repo_name }}
       codeql_run_id: ${{ steps.CodeQL-inject.outputs.codeql_run_id }}
       codeql_languages: ${{ steps.CodeQL-inject.outputs.codeql_languages }}
       codeql_language_results: ${{ steps.CodeQL-inject.outputs.codeql_language_results }}
@@ -322,7 +311,7 @@ jobs:
            }
       env:
         FORK_OWNER: "${{ env.FORK_OWNER }}"
-        ACTION_NAME: ${{ needs.find-action-name.outputs.name }}
+        ACTION_NAME: ${{ needs.fork-action-test.outputs.repo_name }}
         DETECTED_LANGUAGES: ${{ needs.get-languages-from-action.outputs.languages }}
 
     - uses: actions/github-script@v5
@@ -341,12 +330,13 @@ jobs:
            core.setOutput('codeql', JSON.stringify(result))
       env:
         FORK_OWNER: "${{ env.FORK_OWNER }}"
-        ACTION_NAME: ${{ needs.find-action-name.outputs.name }}
+        ACTION_NAME: ${{ needs.fork-action-test.outputs.repo_name }}
 
   display-results:
     needs: 
       - codeql
       - find-action-name
+      - fork-action-test
       - check-action-security-setup
       - get-languages-from-action
     runs-on: ubuntu-latest
@@ -378,7 +368,7 @@ jobs:
           SECURITY_SCAN_STATUS: ${{ needs.check-action-security-setup.result }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           FORK_OWNER: "${{ env.FORK_OWNER }}"
-          ACTION_NAME: ${{ needs.find-action-name.outputs.name }}
+          ACTION_NAME: ${{ needs.codeql.outputs.forked_repo_name }}
           REQUEST_OWNER: ${{ needs.find-action-name.outputs.request_owner }}
           REQUEST_REPO: ${{ needs.find-action-name.outputs.request_repo }}
           REQUEST_ISSUE: ${{ needs.find-action-name.outputs.request_issue }}

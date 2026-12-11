@@ -10,9 +10,9 @@ env:
 jobs:
   find-action-name:
     if: github.event.label.name == 'final-signoff'
-    uses: rajbos/github-actions-requests/.github/workflows/get-action-from-issue.yml@main
+    uses: ./.github/workflows/get-action-from-issue.yml
     with:
-      issue_number: ${{ github.event.inputs.issue }}
+      issue_number: ${{ github.event.issue.number }}
 
   fork-the-action:
     runs-on: ubuntu-latest
@@ -25,53 +25,74 @@ jobs:
       with: 
         github-token: ${{ secrets.GH_TOKEN }}
         script: |          
-          // note: owner is now the organization the FORK lives in:
-          const repo = `${{ needs.find-action-name.outputs.name }}`
-          const owner = `${{ needs.find-action-name.outputs.owner }}`
-          const issue_number = `${{ needs.find-action-name.outputs.request_issue }}`
-          
-          const destinationOrg = `${{ env.fork-destination }}`
-          console.log(`owner: ${owner}, repo: ${repo}, with issue_number: ${issue_number} to fork it to ${destinationOrg}`)
+          const required = ['SOURCE_OWNER', 'SOURCE_REPO', 'FORK_NAME', 'DESTINATION_ORG']
+          const missing = required.filter(name => !process.env[name])
+          if (missing.length > 0) {
+            throw new Error(`Missing fork inputs: ${missing.join(', ')}`)
+          }
+          console.log(`Forking ${process.env.SOURCE_OWNER}/${process.env.SOURCE_REPO} as ${process.env.FORK_NAME} to ${process.env.DESTINATION_ORG}`)
+      env:
+        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
+        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
+        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+        DESTINATION_ORG: ${{ env.fork-destination }}
          
     # fork the action repo to the correct org
-    - name: Fork the action repository to ${{ env.fork-destination }}
-      uses: rajbos-actions/forker@v0.0.1
+    - id: fork-action
+      name: Fork the action repository to ${{ env.fork-destination }}
+      uses: actions/github-script@v5
       with:
-        token: ${{ secrets.GH_TOKEN }}
-        repo: ${{ needs.find-action-name.outputs.name }}
-        owner: ${{ needs.find-action-name.outputs.owner }}
-        org: ${{ env.fork-destination }}
+        github-token: ${{ secrets.GH_TOKEN }}
+        script: |
+          const { ensureFork } = require('./src/fork-action.js')
+          const fork = await ensureFork({
+            github,
+            sourceOwner: process.env.SOURCE_OWNER,
+            sourceRepo: process.env.SOURCE_REPO,
+            destinationOwner: process.env.DESTINATION_ORG,
+            forkName: process.env.FORK_NAME
+          })
+          core.setOutput('repo_name', fork.name)
+          core.setOutput('fork_url', fork.html_url)
+          core.setOutput('is_existing', String(fork.isExisting))
+          console.log(`Using fork ${fork.full_name}${fork.isExisting ? ' (already exists)' : ''}`)
+      env:
+        SOURCE_OWNER: ${{ needs.find-action-name.outputs.owner }}
+        SOURCE_REPO: ${{ needs.find-action-name.outputs.name }}
+        FORK_NAME: ${{ needs.find-action-name.outputs.fork_name }}
+        DESTINATION_ORG: ${{ env.fork-destination }}
 
       
     - uses: actions/github-script@v5  
       name: Report back to user
       with: 
         github-token: ${{ secrets.GH_TOKEN }}
-        script: |          
-          // note: owner is now the organization the FORK lives in:         
-          owner = "${{ needs.find-action-name.outputs.owner }}"
-          name = "${{ needs.find-action-name.outputs.name }}"
-          request_owner = "${{ needs.find-action-name.outputs.request_owner }}"
-          request_repo = "${{ needs.find-action-name.outputs.request_repo }}"
-          request_issue = ${{ needs.find-action-name.outputs.request_issue }}
-          
-          const destinationOrg = `${{ env.fork-destination }}`
-
-          console.log(`owner: ${owner}, repo: ${name}, with issue_number: ${request_issue} to fork it to ${destinationOrg}`)
-
-          // tell the user that it happened
-          // TODO: does this work with github.com or load url from env variable
-          const linkUrl = `/${destinationOrg}/${{ needs.find-action-name.outputs.name }}`
-          console.log(`Forked ${linkUrl} to ${destinationOrg}`)
-
+        script: |
+          const destinationOrg = process.env.DESTINATION_ORG
+          const forkName = process.env.FORK_NAME
+          const linkUrl = process.env.FORK_URL
+          const action = process.env.FORK_IS_EXISTING === 'true'
+            ? 'Reused the existing fork'
+            : 'Forked the action repository'
           const commentBody = [
-              `:robot: Forked the action repository over to ${destinationOrg} :zap:`,
-              `Go to [${linkUrl}](${linkUrl}) to see the action repository.`
+              `:robot: ${action} in ${destinationOrg} as \`${forkName}\` :zap:`,
+              `Go to [${destinationOrg}/${forkName}](${linkUrl}) to see the action repository.`
           ]          
 
           await require('./src/post-stage-comment.js')({
-            github, owner: request_owner, repo: request_repo, issue_number: request_issue,
+            github,
+            owner: process.env.REQUEST_OWNER,
+            repo: process.env.REQUEST_REPO,
+            issue_number: process.env.REQUEST_ISSUE,
             stage: 'final-signoff', body: commentBody.join('\n')
           })
 
           // todo?: close the issue, maybe the users need to do that themselves?
+      env:
+        DESTINATION_ORG: ${{ env.fork-destination }}
+        FORK_NAME: ${{ steps.fork-action.outputs.repo_name }}
+        FORK_URL: ${{ steps.fork-action.outputs.fork_url }}
+        FORK_IS_EXISTING: ${{ steps.fork-action.outputs.is_existing }}
+        REQUEST_OWNER: ${{ needs.find-action-name.outputs.request_owner }}
+        REQUEST_REPO: ${{ needs.find-action-name.outputs.request_repo }}
+        REQUEST_ISSUE: ${{ needs.find-action-name.outputs.request_issue }}

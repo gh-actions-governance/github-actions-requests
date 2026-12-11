@@ -15,6 +15,9 @@ on:
       name:  
         description: "owner/action name"
         value: ${{ jobs.find-action-name.outputs.name }}
+      fork_name:
+        description: "destination name for the action fork"
+        value: ${{ jobs.find-action-name.outputs.fork_name }}
       request_owner:  
         description: "owner of the request repo"
         value: ${{ jobs.find-action-name.outputs.request_owner }}
@@ -34,27 +37,13 @@ jobs:
       action: ${{ steps.get-action.outputs.action }}
       owner: ${{ steps.get-action.outputs.owner }}
       name: ${{ steps.get-action.outputs.name }}
+      fork_name: ${{ steps.get-action.outputs.fork_name }}
       request_owner: ${{ steps.get-action.outputs.request_owner }}
       request_repo: ${{ steps.get-action.outputs.request_repo }}
       request_issue: ${{ steps.get-action.outputs.request_issue }}
 
     steps:
     - uses: actions/checkout@v2
-    - id: dispatch_issue_find
-      name: Find action from dispatch
-      run: |
-          echo "Testing for dispatch event with issue number: ${{ github.event.inputs.issue }}"
-          issue_number=${{ github.event.inputs.issue }}
-          if [ "${{ github.event.inputs.issue }}" == "" ]; then
-            echo "issue number not found in workflow dispatch event"
-            echo 'Found the issue that triggered this event with number [${{ github.event.issue.number }}]'
-            echo 'Found the issue title [${{ github.event.issue.title }}]'
-          else
-            echo "issue number found: [$issue_number]"
-            # output a fixed variable
-            printf 'issue_number=%s\n' "$issue_number" >> "$GITHUB_OUTPUT"
-          fi
-
     - uses: actions/github-script@v5
       name: Find action from issue
       id: get-action
@@ -65,14 +54,7 @@ jobs:
                   
           const owner = context.repo.owner
           const repo = context.repo.repo
-          let issue_number = context.issue.number         
-          
-          if (issue_number == null) {
-            // try to load issue number from other step:
-            console.log(`issue number not found in context, searching for it in workflow dispatch step`)
-            console.log(`issue number: [${{ steps.dispatch_issue_find.outputs.issue_number }}]`)
-            issue_number = `${{ steps.dispatch_issue_find.outputs.issue_number }}`
-          }
+          const issue_number = Number(process.env.REQUEST_ISSUE)
 
           let { result, action } = await script({github, owner, repo, issue_number, core})
 
@@ -103,3 +85,5 @@ jobs:
           // });
 
           return result
+      env:
+        REQUEST_ISSUE: ${{ inputs.issue_number }}
