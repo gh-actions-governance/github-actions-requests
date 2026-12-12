@@ -251,9 +251,16 @@ For safe local checks without credentials, GitHub writes, or candidate
 execution:
 
 ```shell
-node --test src/security-test-request.test.js src/create-security-test-repository.test.js src/run-security-test-scans.test.js src/security-test-default-setup.test.js src/cleanup-security-test.test.js src/security-test-workflow.test.js src/security-test-dependabot.test.js src/scan-security-test-lockfiles.test.js
+node --test
 node .github/skills/request-process-trial/scripts/trial.js
 ```
+
+The `Request repository CI` workflow runs both checks on pull requests and
+pushes to `main`, without production secrets. Its `Request CI required check`
+job fails unless both jobs succeed. After this workflow is merged and has run
+on `main`, a repository administrator can add `Request CI required check` as
+a required status check in branch protection or a ruleset, preserving any
+existing protections. Until then, it is not enforced.
 
 These are mocked control-flow tests and a disposable local snapshot/parser
 trial, not evidence that remote permissions, Trivy, CodeQL or Dependabot worked.
